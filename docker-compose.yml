@@ -1,0 +1,22 @@
+# 로컬 개발용 Postgres입니다. 운영 DB는 Supabase를 씁니다.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: account-book-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: account_book
+    ports:
+      - '5432:5432'
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d account_book']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db-data:
