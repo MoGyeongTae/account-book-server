@@ -8,7 +8,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 
 /**
  * 실제 DB(DATABASE_URL)에 연결해서 확인합니다.
- * 로컬에서는 `npm run db:up`으로 docker Postgres를 먼저 띄우세요.
+ * 운영 DB가 아닌 개발/테스트용 DB URL로 실행하세요.
  */
 describe('GET /api/health (e2e)', () => {
   let app: INestApplication<App>;

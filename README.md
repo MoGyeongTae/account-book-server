@@ -5,7 +5,7 @@
 ## 기술 스택
 
 - NestJS 11, TypeScript, Node.js 20 이상, npm
-- Prisma 6 + PostgreSQL (운영: Supabase, 로컬: docker Postgres)
+- Prisma 6 + PostgreSQL (Supabase)
 - `@nestjs/config` + `class-validator`로 환경 변수 검증
 - Swagger(OpenAPI) 문서: `/docs`
 - ESLint, Prettier, Jest(+ supertest e2e)
@@ -24,27 +24,18 @@ prisma/schema.prisma     # datasource(url, directUrl). 모델은 다음 단계�
 test/                    # e2e 테스트
 ```
 
-## 빠른 시작
+## 빠른 시작 (Supabase)
+
+### 1. 설치
 
 ```bash
 npm install            # postinstall에서 prisma generate가 실행됩니다
-cp .env.example .env   # 값을 채웁니다 (아래 두 가지 중 하나)
+cp .env.example .env
 ```
 
-### A. 로컬 docker Postgres로 실행
+### 2. `.env`에 Supabase 접속 정보 넣기
 
-`.env.example`의 기본값이 로컬 docker Postgres를 가리킵니다. 로컬에서는 `DATABASE_URL`과 `DIRECT_URL`에 같은 값을 넣습니다.
-
-```bash
-npm run db:up          # docker compose up -d db (postgres:16, localhost:5432)
-npm run start:dev      # http://localhost:4000
-```
-
-DB를 내릴 때는 `npm run db:down`을 씁니다. 데이터까지 지우려면 `docker compose down -v`를 씁니다.
-
-### B. Supabase로 실행
-
-Supabase 대시보드의 **Connect** 화면에서 접속 문자열을 가져와 `.env`에 넣습니다.
+Supabase 대시보드의 **Connect** 화면에서 접속 문자열을 가져와 `.env`의 `<...>` 부분을 채웁니다.
 
 | 변수           | 용도                           | 값                                                                           |
 | -------------- | ------------------------------ | ---------------------------------------------------------------------------- |
@@ -58,8 +49,20 @@ DIRECT_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/po
 
 > 직결 호스트(`db.<project-ref>.supabase.co`)는 IPv6 전용입니다. IPv4만 되는 환경이면 `DIRECT_URL`에 Session pooler 주소(pooler 호스트의 5432 포트)를 넣으세요.
 
+> ⚠️ 개발과 테스트에는 **운영 데이터가 없는 개발/테스트용 Supabase 프로젝트**(또는 별도 DB URL)를 쓰세요. 마이그레이션과 e2e 테스트가 그 DB에 그대로 실행됩니다.
+
+### 3. 마이그레이션 적용
+
 ```bash
-npm run start:dev
+npm run prisma:migrate   # prisma migrate dev (DIRECT_URL로 연결)
+```
+
+지금은 모델이 없어서 적용할 마이그레이션이 없습니다. 인증 단계에서 첫 모델을 추가하면 이 명령으로 마이그레이션을 만들고 적용합니다. 운영 DB에는 `npm run prisma:deploy`(`prisma migrate deploy`)로 이미 만든 마이그레이션만 적용합니다.
+
+### 4. 서버 실행
+
+```bash
+npm run start:dev      # http://localhost:4000
 ```
 
 ### 확인
@@ -92,17 +95,30 @@ DB에 연결할 수 없으면 `503`과 `{"status":"error","database":"down", ...
 
 ## 스크립트
 
-| 명령                                   | 설명                                           |
-| -------------------------------------- | ---------------------------------------------- |
-| `npm run start:dev`                    | 개발 서버 (watch)                              |
-| `npm run build` / `npm run start:prod` | 빌드 / 빌드 결과 실행                          |
-| `npm run lint` / `npm run format`      | ESLint / Prettier                              |
-| `npm test`                             | 단위 테스트 (DB 불필요)                        |
-| `npm run test:e2e`                     | e2e 테스트 (**DB 필요**: `npm run db:up` 먼저) |
-| `npm run db:up` / `npm run db:down`    | 로컬 docker Postgres 시작 / 중지               |
-| `npm run prisma:migrate`               | 마이그레이션 생성·적용 (개발)                  |
-| `npm run prisma:deploy`                | 마이그레이션 적용 (운영)                       |
-| `npm run prisma:studio`                | Prisma Studio                                  |
+| 명령                                   | 설명                                |
+| -------------------------------------- | ----------------------------------- |
+| `npm run start:dev`                    | 개발 서버 (watch)                   |
+| `npm run build` / `npm run start:prod` | 빌드 / 빌드 결과 실행               |
+| `npm run lint` / `npm run format`      | ESLint / Prettier                   |
+| `npm test`                             | 단위 테스트 (DB 불필요)             |
+| `npm run test:e2e`                     | e2e 테스트 (**DB 필요**, 아래 참고) |
+| `npm run prisma:migrate`               | 마이그레이션 생성·적용 (개발)       |
+| `npm run prisma:deploy`                | 마이그레이션 적용 (운영)            |
+| `npm run prisma:studio`                | Prisma Studio                       |
+
+## 테스트
+
+```bash
+npm test            # 단위 테스트. DB 없이 돕니다
+npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
+```
+
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 지금의 e2e는 `SELECT 1`만 실행하지만, 앞으로 쓰기 테스트가 추가되면 그 DB의 데이터가 바뀝니다.
+
+```bash
+# 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
+DATABASE_URL="<테스트 DB pooler URL>" DIRECT_URL="<테스트 DB 직결 URL>" npm run test:e2e
+```
 
 ## API 규칙
 
