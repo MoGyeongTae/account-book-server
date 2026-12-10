@@ -215,6 +215,26 @@ describe('/api/auth (e2e)', () => {
       await http().post('/api/auth/refresh').set('Cookie', cookie).expect(401);
     });
 
+    it('로그아웃된 쿠키를 다시 쓰면 401과 쿠키 삭제만 하고, 다른 기기의 세션은 유지한다', async () => {
+      const deviceA = cookiePair(
+        refreshSetCookie(
+          await http().post('/api/auth/login').send({ email, password }).expect(200),
+        ),
+      );
+      const deviceB = cookiePair(
+        refreshSetCookie(
+          await http().post('/api/auth/login').send({ email, password }).expect(200),
+        ),
+      );
+
+      await http().post('/api/auth/logout').set('Cookie', deviceA).expect(204);
+      const retry = await http().post('/api/auth/refresh').set('Cookie', deviceA).expect(401);
+      expect(refreshSetCookie(retry)).toMatch(/Expires=Thu, 01 Jan 1970/);
+
+      // 재사용 감지(전체 폐기)가 아니므로 B 기기는 계속 refresh할 수 있습니다.
+      await http().post('/api/auth/refresh').set('Cookie', deviceB).expect(200);
+    });
+
     it('쿠키가 없어도 204', async () => {
       await http().post('/api/auth/logout').expect(204);
     });
@@ -232,5 +252,36 @@ describe('/api/auth (e2e)', () => {
     expect(res.status).toBeLessThan(300);
     expect(res.headers['access-control-allow-origin']).toBe(origin);
     expect(res.headers['access-control-allow-credentials']).toBe('true');
+  });
+});
+
+describe('POST /api/auth/refresh (e2e, DB 장애)', () => {
+  let app: INestApplication<App>;
+
+  beforeAll(async () => {
+    // refresh 토큰 조회가 실패하는 일시적 DB 장애를 흉내 냅니다.
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue({
+        refreshToken: { findUnique: () => Promise.reject(new Error('connection timeout')) },
+      })
+      .compile();
+
+    app = moduleRef.createNestApplication({ logger: false });
+    configureApp(app);
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('500이면 정상 refresh 쿠키를 지우지 않는다', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', `${REFRESH_COOKIE_NAME}=still-valid-token`)
+      .expect(500);
+
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 });

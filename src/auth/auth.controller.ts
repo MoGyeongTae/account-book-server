@@ -7,6 +7,7 @@ import {
   Post,
   Req,
   Res,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -92,7 +93,10 @@ export class AuthController {
     try {
       return this.respond(res, await this.auth.refresh(this.readRefreshCookie(req)));
     } catch (error) {
-      res.clearCookie(REFRESH_COOKIE_NAME, this.cookieBase);
+      // 토큰이 무효(401)일 때만 쿠키를 지웁니다. DB 장애 같은 일시적 오류(500)에는 정상 쿠키를 남겨 재시도할 수 있게 합니다.
+      if (error instanceof UnauthorizedException) {
+        res.clearCookie(REFRESH_COOKIE_NAME, this.cookieBase);
+      }
       throw error;
     }
   }

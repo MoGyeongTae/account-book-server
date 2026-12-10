@@ -17,6 +17,7 @@ import { SignupDto } from './dto/signup.dto';
 export const INVALID_CREDENTIALS_MESSAGE = '이메일 또는 비밀번호가 올바르지 않습니다.';
 export const EMAIL_TAKEN_MESSAGE = '이미 가입된 이메일입니다.';
 export const INVALID_REFRESH_MESSAGE = '로그인이 만료되었습니다. 다시 로그인해 주세요.';
+export const INVALID_ACCESS_MESSAGE = '인증이 필요합니다. 다시 로그인해 주세요.';
 
 /** 컨트롤러가 본문(body)과 쿠키(refreshToken)로 나눠 내려보냅니다. */
 export interface IssuedTokens {
@@ -25,8 +26,8 @@ export interface IssuedTokens {
   refreshExpiresAt: Date;
 }
 
-/** rotation 트랜잭션 안에서 다른 요청이 먼저 같은 토큰을 썼을 때 */
-class RefreshTokenAlreadyUsedError extends Error {}
+/** rotation 트랜잭션 안에서 토큰을 폐기하지 못했을 때 (다른 요청이 먼저 썼거나, 그 사이 만료·로그아웃됨) */
+class RefreshTokenNotRotatableError extends Error {}
 
 @Injectable()
 export class AuthService {
@@ -85,7 +86,8 @@ export class AuthService {
 
   /**
    * refresh 토큰을 확인하고 rotation합니다.
-   * - 이미 폐기된 토큰이 다시 오면 탈취로 보고 그 사용자의 토큰을 모두 폐기합니다(재사용 감지).
+   * - rotation으로 이미 대체된 토큰이 다시 오면 탈취로 보고 그 사용자의 토큰을 모두 폐기합니다(재사용 감지).
+   * - 로그아웃으로 폐기된 토큰이면 401만 돌려줍니다. 다른 기기의 세션은 그대로 둡니다.
    */
   async refresh(rawToken: string | undefined): Promise<IssuedTokens> {
     if (!rawToken) {
@@ -102,7 +104,9 @@ export class AuthService {
     }
 
     if (stored.revokedAt) {
-      await this.revokeAllForUser(stored.userId, 'reuse of a revoked refresh token');
+      if (stored.replacedById !== null) {
+        await this.revokeAllForUser(stored.userId, 'reuse of a rotated refresh token');
+      }
       throw new UnauthorizedException(INVALID_REFRESH_MESSAGE);
     }
 
@@ -117,18 +121,24 @@ export class AuthService {
         const created = await tx.refreshToken.create({
           data: { userId: stored.userId, tokenHash: next.hash, expiresAt: next.expiresAt },
         });
-        // revokedAt이 비어 있을 때만 폐기해서, 같은 토큰으로 동시에 들어온 요청 중 하나만 성공하게 합니다.
+        // 아직 폐기·만료되지 않았을 때만 폐기해서, 같은 토큰으로 동시에 들어온 요청 중 하나만 성공하게 합니다.
+        // expiresAt 조건은 위의 만료 검사와 이 시점 사이에 만료되는 경계 레이스를 막습니다.
+        const now = new Date();
         const { count } = await tx.refreshToken.updateMany({
-          where: { id: stored.id, revokedAt: null },
-          data: { revokedAt: new Date(), replacedById: created.id },
+          where: { id: stored.id, revokedAt: null, expiresAt: { gt: now } },
+          data: { revokedAt: now, replacedById: created.id },
         });
         if (count === 0) {
-          throw new RefreshTokenAlreadyUsedError();
+          throw new RefreshTokenNotRotatableError();
         }
       });
     } catch (error) {
-      if (error instanceof RefreshTokenAlreadyUsedError) {
-        await this.revokeAllForUser(stored.userId, 'concurrent reuse of a refresh token');
+      if (error instanceof RefreshTokenNotRotatableError) {
+        // 실패 이유를 다시 확인합니다. 다른 요청이 먼저 rotation한 경우만 재사용으로 봅니다.
+        const current = await this.prisma.refreshToken.findUnique({ where: { id: stored.id } });
+        if (current?.replacedById) {
+          await this.revokeAllForUser(stored.userId, 'concurrent reuse of a refresh token');
+        }
         throw new UnauthorizedException(INVALID_REFRESH_MESSAGE);
       }
       throw error;
@@ -157,7 +167,7 @@ export class AuthService {
     const found = await this.users.findById(user.id);
     if (!found) {
       // 토큰은 유효하지만 사용자가 지워진 경우
-      throw new UnauthorizedException();
+      throw new UnauthorizedException(INVALID_ACCESS_MESSAGE);
     }
     return { id: found.id, email: found.email, createdAt: found.createdAt };
   }

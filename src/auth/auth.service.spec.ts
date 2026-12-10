@@ -1,5 +1,6 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EnvironmentVariables } from '../config/env.validation';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, RefreshToken, User } from '@prisma/client';
 import * as argon2 from 'argon2';
@@ -8,6 +9,7 @@ import { UsersService } from '../users/users.service';
 import {
   AuthService,
   EMAIL_TAKEN_MESSAGE,
+  INVALID_ACCESS_MESSAGE,
   INVALID_CREDENTIALS_MESSAGE,
   INVALID_REFRESH_MESSAGE,
 } from './auth.service';
@@ -80,7 +82,7 @@ describe('AuthService', () => {
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
       jwt,
-      config as unknown as ConfigService,
+      config as unknown as ConfigService<EnvironmentVariables, true>,
     );
   });
 
@@ -196,14 +198,14 @@ describe('AuthService', () => {
         }),
       );
       expect(refreshToken.updateMany).toHaveBeenCalledWith({
-        where: { id: 'token-1', revokedAt: null },
+        where: { id: 'token-1', revokedAt: null, expiresAt: { gt: ANY_DATE } },
         data: { revokedAt: ANY_DATE, replacedById: 'new-token-id' },
       });
       expect(result.refreshToken).not.toBe('old-raw-token');
       expect(result.body.user).toEqual({ id: user.id, email: user.email });
     });
 
-    it('이미 폐기된 토큰이 다시 오면 그 사용자의 토큰을 모두 폐기한다(재사용 감지)', async () => {
+    it('rotation으로 대체된 토큰이 다시 오면 그 사용자의 토큰을 모두 폐기한다(재사용 감지)', async () => {
       const user = makeUser();
       refreshToken.findUnique.mockResolvedValue(
         makeStoredToken(user, { revokedAt: new Date(), replacedById: 'token-2' }),
@@ -218,9 +220,25 @@ describe('AuthService', () => {
       expect(refreshToken.create).not.toHaveBeenCalled();
     });
 
+    it('로그아웃으로 폐기된 토큰이면 401만 주고 다른 세션은 건드리지 않는다', async () => {
+      refreshToken.findUnique.mockResolvedValue(
+        makeStoredToken(makeUser(), { revokedAt: new Date(), replacedById: null }),
+      );
+
+      await expect(service.refresh('logged-out')).rejects.toThrow(
+        new UnauthorizedException(INVALID_REFRESH_MESSAGE),
+      );
+      expect(refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(refreshToken.create).not.toHaveBeenCalled();
+    });
+
     it('동시에 같은 토큰으로 rotation하다 진 요청도 재사용으로 보고 모두 폐기한다', async () => {
       const user = makeUser();
-      refreshToken.findUnique.mockResolvedValue(makeStoredToken(user));
+      const stored = makeStoredToken(user);
+      refreshToken.findUnique
+        .mockResolvedValueOnce(stored)
+        // 트랜잭션 실패 뒤 다시 읽으면 다른 요청이 rotation해 둔 상태
+        .mockResolvedValueOnce({ ...stored, revokedAt: new Date(), replacedById: 'token-2' });
       refreshToken.updateMany
         .mockResolvedValueOnce({ count: 0 }) // 트랜잭션 안: 다른 요청이 먼저 폐기함
         .mockResolvedValueOnce({ count: 1 }); // 전체 폐기
@@ -231,6 +249,25 @@ describe('AuthService', () => {
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: ANY_DATE },
       });
+    });
+
+    it('트랜잭션 사이에 만료·로그아웃되어 폐기하지 못하면 401만 주고 전체 폐기는 하지 않는다', async () => {
+      const stored = makeStoredToken(makeUser());
+      refreshToken.findUnique
+        .mockResolvedValueOnce(stored)
+        // 다시 읽으면 rotation 흔적(replacedById)이 없음: 경계 시점에 만료됐거나 로그아웃됨
+        .mockResolvedValueOnce({ ...stored, revokedAt: null, replacedById: null });
+      refreshToken.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(service.refresh('boundary')).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(refreshToken.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('rotation 중 DB 오류는 401로 바꾸지 않고 그대로 던진다', async () => {
+      refreshToken.findUnique.mockResolvedValue(makeStoredToken(makeUser()));
+      refreshToken.updateMany.mockRejectedValueOnce(new Error('connection timeout'));
+
+      await expect(service.refresh('raw')).rejects.toThrow('connection timeout');
     });
 
     it('만료된 토큰이면 401이고 다른 토큰은 건드리지 않는다', async () => {
@@ -273,11 +310,11 @@ describe('AuthService', () => {
       });
     });
 
-    it('사용자가 지워졌으면 401', async () => {
+    it('사용자가 지워졌으면 한국어 메시지로 401', async () => {
       users.findById.mockResolvedValue(null);
 
-      await expect(service.getMe({ id: 'gone', email: 'x@example.com' })).rejects.toBeInstanceOf(
-        UnauthorizedException,
+      await expect(service.getMe({ id: 'gone', email: 'x@example.com' })).rejects.toThrow(
+        new UnauthorizedException(INVALID_ACCESS_MESSAGE),
       );
     });
   });
