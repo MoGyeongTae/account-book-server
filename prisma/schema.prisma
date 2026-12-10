@@ -12,4 +12,32 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-// 모델은 다음 단계에서 추가합니다.
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+/// refresh 토큰. 원문은 저장하지 않고 HMAC-SHA256 해시만 저장합니다.
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// rotation, logout, 재사용 감지로 폐기된 시각
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// rotation으로 이 토큰을 대체한 새 토큰의 id
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
