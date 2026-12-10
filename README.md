@@ -22,11 +22,14 @@ src/
 ├── prisma/              # PrismaService / PrismaModule (전역)
 ├── health/              # GET /api/health
 ├── users/               # UsersService (사용자 조회·생성)
-└── auth/                # /api/auth: 회원가입, 로그인, refresh, 로그아웃, 내 정보
-    ├── guards/          # JwtAuthGuard (Bearer access JWT 검증)
-    ├── decorators/      # @CurrentUser()
-    └── strategies/      # passport-jwt 전략
-prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken
+├── auth/                # /api/auth: 회원가입, 로그인, refresh, 로그아웃, 내 정보
+│   ├── guards/          # JwtAuthGuard (Bearer access JWT 검증)
+│   ├── decorators/      # @CurrentUser()
+│   └── strategies/      # passport-jwt 전략
+├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
+├── transactions/        # /api/transactions: 거래 내역 CRUD
+└── summary/             # GET /api/summary/monthly: 월별 요약
+prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken, Transaction
 prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
@@ -67,8 +70,8 @@ npm run prisma:deploy    # prisma migrate deploy (DIRECT_URL로 연결)
 ```
 
 - `migrate deploy`는 아직 적용하지 않은 마이그레이션만 순서대로 적용합니다. 데이터를 지우거나 새 마이그레이션을 만들지 않으므로 Supabase(개발·운영 모두)에는 이 명령을 씁니다.
-- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens` 테이블과 `_prisma_migrations` 테이블이 보입니다.
-- 두 테이블은 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
+- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions` 테이블과 `_prisma_migrations` 테이블이 보입니다.
+- 세 테이블은 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
 - 연결 오류가 나면 `DIRECT_URL`을 확인하세요(위의 IPv4 안내 참고).
 
 `prisma/schema.prisma`를 고쳐 **새 마이그레이션을 만들 때**만 `npm run prisma:migrate`(`prisma migrate dev`)를 씁니다. 이 명령은 DB를 초기화할 수 있으니 버리는 개발용 DB에서만 실행하세요.
@@ -135,7 +138,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다. 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역은 사용자와 함께 지워집니다). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -228,3 +231,66 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - refresh 토큰은 호출할 때마다 바뀌므로, 여러 요청이 동시에 401을 받아도 refresh는 한 번만 호출하고 나머지는 그 결과를 기다리게 하세요. 같은 쿠키로 refresh가 동시에 여러 번 나가면 재사용으로 판정되어 모든 기기에서 로그아웃됩니다.
 - refresh가 500 같은 일시적 오류로 실패하면 서버는 쿠키를 지우지 않습니다. 이때는 로그아웃시키지 말고 잠시 뒤 다시 시도해도 됩니다.
 - `SameSite=Lax` 쿠키라서 프론트와 API가 **같은 사이트**여야 합니다. 로컬의 `localhost:3000` ↔ `localhost:4000`은 같은 사이트입니다. 배포할 때는 `app.example.com`과 `api.example.com`처럼 같은 등록 도메인 아래에 두세요. 서로 다른 도메인(예: `*.vercel.app`과 `*.onrender.com`)이면 쿠키가 전송되지 않습니다.
+
+## 거래 내역
+
+모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 로그인한 사용자 본인의 데이터만 다룹니다.
+
+| 메서드 | 경로                                 | 성공                      | 실패                                                  |
+| ------ | ------------------------------------ | ------------------------- | ----------------------------------------------------- |
+| GET    | `/api/transactions?month=YYYY-MM`    | 200 `Transaction[]`       | 400 형식 오류                                         |
+| GET    | `/api/transactions?from=...&to=...`  | 200 `Transaction[]`       | 400 형식 오류, from > to, 1년 초과, month와 동시 사용 |
+| POST   | `/api/transactions`                  | 201 `Transaction`         | 400 형식 오류, type과 category 불일치                 |
+| PATCH  | `/api/transactions/:id`              | 200 `Transaction`         | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
+| DELETE | `/api/transactions/:id`              | 204                       | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
+| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 월별 요약             | 400 형식 오류                                         |
+| GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
+
+`Transaction`은 프론트 타입과 같은 모양입니다.
+
+```json
+{
+  "id": "uuid",
+  "type": "expense",
+  "date": "2026-12-10",
+  "category": "FOOD",
+  "amount": 12000,
+  "memo": "점심"
+}
+```
+
+- `type`: `income` \| `expense`
+- `category`: type에 맞는 코드만 받습니다. 맞지 않으면(예: `income` + `FOOD`) 400입니다. PATCH에서 하나만 보내도 기존 값과 합쳐서 검사합니다.
+  - income: `SALARY`(급여), `SIDE_INCOME`(부수입), `INTEREST`(이자), `ALLOWANCE`(용돈), `REFUND`(환불)
+  - expense: `FOOD`(식비), `TRANSPORT`(교통), `SHOPPING`(쇼핑), `SUBSCRIPTION`(구독), `MEDICAL`(의료)
+- `date`: `YYYY-MM-DD` 문자열. DB에는 `date` 컬럼으로 저장하고, 서버는 UTC 자정으로만 다뤄서 타임존 때문에 날짜가 밀리지 않습니다.
+- `amount`: 원 단위 정수, 1 ~ 1,000,000,000 (DB CHECK 제약도 같습니다). 숫자 문자열(`"1000"`)은 받지 않습니다.
+- `memo`: 선택, 기본값 `""`, 앞뒤 공백을 지우고 최대 200자.
+- POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
+- 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
+- 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
+
+월별 요약은 DB에서 `GROUP BY`로 집계합니다. `byCategory`와 `byDate`에는 내역이 있는 항목만 들어갑니다.
+
+```json
+{
+  "month": "2026-12",
+  "incomeTotal": 3000000,
+  "expenseTotal": 62000,
+  "balance": 2938000,
+  "byCategory": [
+    { "type": "income", "category": "SALARY", "total": 3000000 },
+    { "type": "expense", "category": "SUBSCRIPTION", "total": 50000 },
+    { "type": "expense", "category": "FOOD", "total": 12000 }
+  ],
+  "byDate": [
+    { "date": "2026-12-01", "income": 3000000, "expense": 50000 },
+    { "date": "2026-12-10", "income": 0, "expense": 12000 }
+  ]
+}
+```
+
+- `byCategory`: income 먼저, 같은 type 안에서는 합계 내림차순.
+- `byDate`: 날짜 오름차순.
+
+카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
