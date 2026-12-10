@@ -18,9 +18,16 @@ src/
 ├── app.module.ts        # 루트 모듈
 ├── app.setup.ts         # 전역 설정: /api prefix, ValidationPipe, CORS, cookie-parser, Swagger
 ├── config/              # 환경 변수 스키마와 검증
+├── common/              # 공용 유틸 (기간 문자열 파싱 등)
 ├── prisma/              # PrismaService / PrismaModule (전역)
-└── health/              # GET /api/health
-prisma/schema.prisma     # datasource(url, directUrl). 모델은 다음 단계에서 추가
+├── health/              # GET /api/health
+├── users/               # UsersService (사용자 조회·생성)
+└── auth/                # /api/auth: 회원가입, 로그인, refresh, 로그아웃, 내 정보
+    ├── guards/          # JwtAuthGuard (Bearer access JWT 검증)
+    ├── decorators/      # @CurrentUser()
+    └── strategies/      # passport-jwt 전략
+prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken
+prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
 
@@ -53,11 +60,18 @@ DIRECT_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/po
 
 ### 3. 마이그레이션 적용
 
+저장소에 커밋된 마이그레이션(`prisma/migrations/`)을 Supabase DB에 적용합니다.
+
 ```bash
-npm run prisma:migrate   # prisma migrate dev (DIRECT_URL로 연결)
+npm run prisma:deploy    # prisma migrate deploy (DIRECT_URL로 연결)
 ```
 
-지금은 모델이 없어서 적용할 마이그레이션이 없습니다. 인증 단계에서 첫 모델을 추가하면 이 명령으로 마이그레이션을 만들고 적용합니다. 운영 DB에는 `npm run prisma:deploy`(`prisma migrate deploy`)로 이미 만든 마이그레이션만 적용합니다.
+- `migrate deploy`는 아직 적용하지 않은 마이그레이션만 순서대로 적용합니다. 데이터를 지우거나 새 마이그레이션을 만들지 않으므로 Supabase(개발·운영 모두)에는 이 명령을 씁니다.
+- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens` 테이블과 `_prisma_migrations` 테이블이 보입니다.
+- 두 테이블은 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
+- 연결 오류가 나면 `DIRECT_URL`을 확인하세요(위의 IPv4 안내 참고).
+
+`prisma/schema.prisma`를 고쳐 **새 마이그레이션을 만들 때**만 `npm run prisma:migrate`(`prisma migrate dev`)를 씁니다. 이 명령은 DB를 초기화할 수 있으니 버리는 개발용 DB에서만 실행하세요.
 
 ### 4. 서버 실행
 
@@ -81,15 +95,23 @@ DB에 연결할 수 없으면 `503`과 `{"status":"error","database":"down", ...
 
 앱이 시작할 때 검증합니다. 값이 잘못되면 어떤 변수가 문제인지 출력하고 종료합니다.
 
-| 변수                                            | 필수 | 기본값                  | 설명                                    |
-| ----------------------------------------------- | ---- | ----------------------- | --------------------------------------- |
-| `NODE_ENV`                                      |      | `development`           | `development` \| `production` \| `test` |
-| `PORT`                                          |      | `4000`                  | 서버 포트                               |
-| `FRONTEND_ORIGIN`                               |      | `http://localhost:3000` | CORS 허용 origin (`credentials: true`)  |
-| `DATABASE_URL`                                  | ✅   |                         | 런타임 DB 연결 (`postgresql://`)        |
-| `DIRECT_URL`                                    | ✅   |                         | 마이그레이션용 직결 (`postgresql://`)   |
-| `JWT_ACCESS_SECRET` / `JWT_ACCESS_EXPIRES_IN`   |      |                         | 인증 단계에서 사용 (지금은 자리 표시자) |
-| `JWT_REFRESH_SECRET` / `JWT_REFRESH_EXPIRES_IN` |      |                         | 인증 단계에서 사용 (지금은 자리 표시자) |
+| 변수                     | 필수 | 기본값                  | 설명                                    |
+| ------------------------ | ---- | ----------------------- | --------------------------------------- |
+| `NODE_ENV`               |      | `development`           | `development` \| `production` \| `test` |
+| `PORT`                   |      | `4000`                  | 서버 포트                               |
+| `FRONTEND_ORIGIN`        |      | `http://localhost:3000` | CORS 허용 origin (`credentials: true`)  |
+| `DATABASE_URL`           | ✅   |                         | 런타임 DB 연결 (`postgresql://`)        |
+| `DIRECT_URL`             | ✅   |                         | 마이그레이션용 직결 (`postgresql://`)   |
+| `JWT_ACCESS_SECRET`      | ✅   |                         | access JWT 서명 키 (32자 이상)          |
+| `JWT_ACCESS_EXPIRES_IN`  | ✅   |                         | access JWT 유효 기간 (예: `15m`)        |
+| `JWT_REFRESH_SECRET`     | ✅   |                         | refresh 토큰 해시 키 (32자 이상)        |
+| `JWT_REFRESH_EXPIRES_IN` | ✅   |                         | refresh 토큰 유효 기간 (예: `14d`)      |
+
+기간은 정수와 단위(`ms`, `s`, `m`, `h`, `d`)로 씁니다. 비밀 값은 아래 명령으로 만들고, access와 refresh에 서로 다른 값을 넣으세요.
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
+```
 
 `.env`는 커밋하지 않습니다. 새 변수를 추가하면 `.env.example`과 `src/config/env.validation.ts`를 함께 고칩니다.
 
@@ -102,8 +124,8 @@ DB에 연결할 수 없으면 `503`과 `{"status":"error","database":"down", ...
 | `npm run lint` / `npm run format`      | ESLint / Prettier                   |
 | `npm test`                             | 단위 테스트 (DB 불필요)             |
 | `npm run test:e2e`                     | e2e 테스트 (**DB 필요**, 아래 참고) |
-| `npm run prisma:migrate`               | 마이그레이션 생성·적용 (개발)       |
-| `npm run prisma:deploy`                | 마이그레이션 적용 (운영)            |
+| `npm run prisma:deploy`                | 커밋된 마이그레이션 적용 (Supabase) |
+| `npm run prisma:migrate`               | 새 마이그레이션 생성 (개발 DB 전용) |
 | `npm run prisma:studio`                | Prisma Studio                       |
 
 ## 테스트
@@ -113,7 +135,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 지금의 e2e는 `SELECT 1`만 실행하지만, 앞으로 쓰기 테스트가 추가되면 그 DB의 데이터가 바뀝니다.
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다. 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -124,4 +146,78 @@ DATABASE_URL="<테스트 DB pooler URL>" DIRECT_URL="<테스트 DB 직결 URL>" 
 
 - 모든 API는 `/api` 아래에 있습니다. Swagger만 `/docs`에 있습니다.
 - 전역 `ValidationPipe`(`whitelist`, `forbidNonWhitelisted`, `transform`)를 씁니다. DTO에 없는 필드가 오면 400을 돌려줍니다.
-- 인증(다음 단계): access JWT는 `Authorization: Bearer` 헤더로, refresh 토큰은 httpOnly 쿠키로 주고받습니다. 이를 위해 `cookie-parser`와 `credentials: true` CORS를 미리 켜 두었습니다.
+- 에러 본문은 Nest 기본 형식 `{ statusCode, message, error }`입니다. 검증 에러의 `message`는 문자열 배열, 그 밖에는 문자열입니다.
+
+## 인증
+
+access 토큰은 **응답 본문 + `Authorization: Bearer` 헤더**, refresh 토큰은 **httpOnly 쿠키**로 주고받습니다.
+
+| 토큰    | 형식               | 유효 기간 | 전달                                                                                       |
+| ------- | ------------------ | --------- | ------------------------------------------------------------------------------------------ |
+| access  | JWT (HS256)        | 15분      | 응답 본문 `accessToken` → 요청 헤더 `Authorization: Bearer <token>`                        |
+| refresh | 무작위 불투명 토큰 | 14일      | 쿠키 `refresh_token` (`HttpOnly`, `SameSite=Lax`, `Path=/api/auth`, production만 `Secure`) |
+
+- 비밀번호는 argon2id로 해시합니다.
+- DB(`refresh_tokens`)에는 refresh 토큰의 HMAC-SHA256 해시만 저장합니다.
+- `/api/auth/refresh`를 호출할 때마다 refresh 토큰을 새로 바꿉니다(rotation). 이미 바뀐(폐기된) 토큰이 다시 오면 탈취로 보고 그 사용자의 refresh 토큰을 모두 폐기합니다(재사용 감지). 이때 사용자는 모든 기기에서 다시 로그인해야 합니다.
+- 쿠키 path가 `/api/auth`라서 refresh 쿠키는 인증 API에만 실립니다. 다른 API는 Bearer 토큰만 봅니다.
+
+### 엔드포인트
+
+| 메서드 | 경로                | 인증   | 성공                                                 | 실패                                          |
+| ------ | ------------------- | ------ | ---------------------------------------------------- | --------------------------------------------- |
+| POST   | `/api/auth/signup`  |        | 201 `{ accessToken, user: { id, email } }` + 쿠키    | 400 형식 오류, 409 이미 가입된 이메일         |
+| POST   | `/api/auth/login`   |        | 200 `{ accessToken, user: { id, email } }` + 쿠키    | 401 이메일 또는 비밀번호 틀림 (구분하지 않음) |
+| POST   | `/api/auth/refresh` | 쿠키   | 200 `{ accessToken, user: { id, email } }` + 새 쿠키 | 401 (쿠키를 지움)                             |
+| POST   | `/api/auth/logout`  | 쿠키   | 204 (토큰 폐기, 쿠키 삭제)                           | 쿠키가 없어도 204                             |
+| GET    | `/api/auth/me`      | Bearer | 200 `{ id, email, createdAt }`                       | 401                                           |
+
+- 요청 본문(signup, login): `{ "email": string, "password": string }`. 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 저장·비교합니다. 비밀번호는 가입 시 8~128자입니다.
+- 가입하면 바로 로그인된 상태가 됩니다(login과 같은 응답과 쿠키).
+
+```bash
+# 가입 → 쿠키를 cookies.txt에 저장
+curl -i -c cookies.txt -X POST http://localhost:4000/api/auth/signup \
+  -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"password123"}'
+
+# 내 정보 (accessToken은 위 응답 본문의 값)
+curl http://localhost:4000/api/auth/me -H 'Authorization: Bearer <accessToken>'
+
+# access 토큰 재발급 (쿠키 사용, 새 쿠키로 갱신)
+curl -b cookies.txt -c cookies.txt -X POST http://localhost:4000/api/auth/refresh
+
+# 로그아웃
+curl -b cookies.txt -c cookies.txt -X POST http://localhost:4000/api/auth/logout
+```
+
+> `NODE_ENV=production`이면 쿠키에 `Secure`가 붙어 HTTPS에서만 오갑니다. 로컬(http)에서는 `NODE_ENV=development`로 실행하세요.
+
+### 다음 단계에서 인증 붙이기
+
+```ts
+import { Get, UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthUser } from '../auth/auth.types';
+
+@UseGuards(JwtAuthGuard)
+@Get()
+list(@CurrentUser() user: AuthUser) {
+  // user.id, user.email
+}
+```
+
+`@CurrentUser('id')`처럼 필드 이름을 주면 그 값만 받습니다.
+
+### 프론트(account-book) 연동
+
+프론트 `.env.local`에 서버 주소를 **`/api`까지 포함해서** 넣습니다. 프론트는 이 값 뒤에 `/auth/login`, `/auth/signup`을 붙여 호출합니다.
+
+```env
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
+```
+
+- 서버 `.env`의 `FRONTEND_ORIGIN`은 프론트 주소(기본 `http://localhost:3000`)와 정확히 같아야 합니다. CORS가 이 origin만 `credentials: true`로 허용합니다.
+- 프론트는 `fetch(..., { credentials: "include" })`로 호출해야 refresh 쿠키가 저장되고 전송됩니다. refresh/logout 호출에도 같은 옵션이 필요합니다.
+- access 토큰은 메모리에만 두고, 새로고침 뒤에는 `POST /api/auth/refresh`로 다시 받습니다.
+- `SameSite=Lax` 쿠키라서 프론트와 API가 **같은 사이트**여야 합니다. 로컬의 `localhost:3000` ↔ `localhost:4000`은 같은 사이트입니다. 배포할 때는 `app.example.com`과 `api.example.com`처럼 같은 등록 도메인 아래에 두세요. 서로 다른 도메인(예: `*.vercel.app`과 `*.onrender.com`)이면 쿠키가 전송되지 않습니다.
