@@ -6,8 +6,8 @@ const UNIT_MS = {
   d: 24 * 60 * 60 * 1000,
 } as const;
 
-/** `15m`, `14d`처럼 정수와 단위(ms|s|m|h|d)로 된 기간 문자열 */
-export const DURATION_PATTERN = /^(\d+)(ms|s|m|h|d)$/;
+/** `15m`, `14d`처럼 양의 정수와 단위(ms|s|m|h|d)로 된 기간 문자열 */
+export const DURATION_PATTERN = /^([1-9]\d*)(ms|s|m|h|d)$/;
 
 /** 기간 문자열을 밀리초로 바꿉니다. 형식이 틀리면 예외를 던집니다. */
 export function parseDurationMs(value: string): number {

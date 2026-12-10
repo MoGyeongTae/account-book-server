@@ -11,7 +11,7 @@ import {
   MinLength,
   validateSync,
 } from 'class-validator';
-import { DURATION_PATTERN } from '../common/duration';
+import { DURATION_PATTERN, parseDurationMs } from '../common/duration';
 
 export enum NodeEnv {
   Development = 'development',
@@ -68,14 +68,37 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
   const env = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
   });
-  const errors = validateSync(env, { skipMissingProperties: false });
+  const problems = validateSync(env, { skipMissingProperties: false }).map(
+    (error) => `  - ${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`,
+  );
 
-  if (errors.length > 0) {
-    const details = errors
-      .map((error) => `  - ${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`)
-      .join('\n');
-    throw new Error(`Invalid environment variables:\n${details}`);
+  // 형식 검증을 통과한 값끼리 비교하는 규칙입니다.
+  if (problems.length === 0) {
+    problems.push(...crossFieldProblems(env));
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`Invalid environment variables:\n${problems.join('\n')}`);
   }
 
   return env;
+}
+
+/** 기간은 1초 이상이어야 합니다. jsonwebtoken에 초 단위로 넘길 때 0이 되지 않게 합니다. */
+const MIN_TOKEN_TTL_MS = 1000;
+
+function crossFieldProblems(env: EnvironmentVariables): string[] {
+  const problems: string[] = [];
+
+  for (const key of ['JWT_ACCESS_EXPIRES_IN', 'JWT_REFRESH_EXPIRES_IN'] as const) {
+    if (parseDurationMs(env[key]) < MIN_TOKEN_TTL_MS) {
+      problems.push(`  - ${key}: must be at least 1s`);
+    }
+  }
+
+  if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+    problems.push('  - JWT_REFRESH_SECRET: must be different from JWT_ACCESS_SECRET');
+  }
+
+  return problems;
 }

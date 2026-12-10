@@ -62,4 +62,25 @@ describe('validateEnv', () => {
       /JWT_REFRESH_EXPIRES_IN/,
     );
   });
+
+  it.each(['0s', '0ms', '999ms', '00m'])('만료 시간이 1초 미만(%s)이면 실패한다', (value) => {
+    expect(() => validateEnv({ ...BASE, JWT_ACCESS_EXPIRES_IN: value })).toThrow(
+      /JWT_ACCESS_EXPIRES_IN/,
+    );
+    expect(() => validateEnv({ ...BASE, JWT_REFRESH_EXPIRES_IN: value })).toThrow(
+      /JWT_REFRESH_EXPIRES_IN/,
+    );
+  });
+
+  it('만료 시간이 1초(1000ms)면 통과한다', () => {
+    expect(() =>
+      validateEnv({ ...BASE, JWT_ACCESS_EXPIRES_IN: '1000ms', JWT_REFRESH_EXPIRES_IN: '1s' }),
+    ).not.toThrow();
+  });
+
+  it('access와 refresh 비밀 값이 같으면 실패한다', () => {
+    expect(() => validateEnv({ ...BASE, JWT_REFRESH_SECRET: BASE.JWT_ACCESS_SECRET })).toThrow(
+      /must be different from JWT_ACCESS_SECRET/,
+    );
+  });
 });

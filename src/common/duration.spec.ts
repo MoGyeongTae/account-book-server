@@ -11,7 +11,10 @@ describe('parseDurationMs', () => {
     expect(parseDurationMs(input)).toBe(expected);
   });
 
-  it.each(['', '15', 'm', '1.5h', '15 m', '-1d', '1w'])('"%s"는 실패한다', (input) => {
-    expect(() => parseDurationMs(input)).toThrow(/Invalid duration/);
-  });
+  it.each(['', '15', 'm', '1.5h', '15 m', '-1d', '1w', '0s', '0ms', '00m', '015m'])(
+    '"%s"는 실패한다',
+    (input) => {
+      expect(() => parseDurationMs(input)).toThrow(/Invalid duration/);
+    },
+  );
 });
