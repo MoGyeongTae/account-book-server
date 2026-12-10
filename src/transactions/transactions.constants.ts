@@ -1,0 +1,24 @@
+/** 금액(원) 범위. DB CHECK 제약(transactions_amount_range)과 같아야 합니다. */
+export const AMOUNT_MIN = 1;
+export const AMOUNT_MAX = 1_000_000_000;
+
+/** 메모 최대 길이. DB 컬럼 VARCHAR(200)과 같아야 합니다. */
+export const MEMO_MAX_LENGTH = 200;
+
+export const MESSAGES = {
+  type: "거래 유형은 'income' 또는 'expense'여야 합니다.",
+  category: '올바른 카테고리가 아닙니다.',
+  date: '날짜는 YYYY-MM-DD 형식의 올바른 날짜여야 합니다.',
+  month: '월은 YYYY-MM 형식이어야 합니다.',
+  amountInt: '금액은 정수여야 합니다.',
+  amountMin: `금액은 ${AMOUNT_MIN.toLocaleString('ko-KR')}원 이상이어야 합니다.`,
+  amountMax: `금액은 ${AMOUNT_MAX.toLocaleString('ko-KR')}원 이하여야 합니다.`,
+  memoString: '메모는 문자열이어야 합니다.',
+  memoMax: `메모는 ${MEMO_MAX_LENGTH}자 이하여야 합니다.`,
+  id: 'id는 UUID 형식이어야 합니다.',
+  notFound: '거래 내역을 찾을 수 없습니다.',
+  rangeRequired: 'month 또는 from과 to를 함께 지정해 주세요.',
+  rangeConflict: 'month와 from/to는 함께 쓸 수 없습니다.',
+  rangeOrder: 'from은 to보다 늦을 수 없습니다.',
+  rangeTooLong: '조회 기간은 최대 1년입니다.',
+} as const;
