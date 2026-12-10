@@ -3,15 +3,15 @@ import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
-  IsNotEmpty,
-  IsOptional,
   IsString,
   IsUrl,
   Matches,
   Max,
   Min,
+  MinLength,
   validateSync,
 } from 'class-validator';
+import { DURATION_PATTERN, parseDurationMs } from '../common/duration';
 
 export enum NodeEnv {
   Development = 'development',
@@ -45,40 +45,60 @@ export class EnvironmentVariables {
   @Matches(POSTGRES_URL, { message: 'DIRECT_URL must be a postgresql:// URL' })
   DIRECT_URL!: string;
 
-  // JWT 값은 인증 단계에서 필수로 바꿉니다. 지금은 자리 표시자입니다.
-  @IsOptional()
+  /** access JWT 서명 키. 운영에서는 충분히 긴 무작위 값을 쓰세요. */
   @IsString()
-  @IsNotEmpty()
-  JWT_ACCESS_SECRET?: string;
+  @MinLength(32, { message: 'JWT_ACCESS_SECRET must be at least 32 characters' })
+  JWT_ACCESS_SECRET!: string;
 
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  JWT_ACCESS_EXPIRES_IN?: string;
+  /** access JWT 유효 기간 (예: 15m) */
+  @Matches(DURATION_PATTERN, { message: 'JWT_ACCESS_EXPIRES_IN must look like 15m, 1h, 14d' })
+  JWT_ACCESS_EXPIRES_IN!: string;
 
-  @IsOptional()
+  /** refresh 토큰 해시(HMAC-SHA256) 키. access 키와 다른 값을 쓰세요. */
   @IsString()
-  @IsNotEmpty()
-  JWT_REFRESH_SECRET?: string;
+  @MinLength(32, { message: 'JWT_REFRESH_SECRET must be at least 32 characters' })
+  JWT_REFRESH_SECRET!: string;
 
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  JWT_REFRESH_EXPIRES_IN?: string;
+  /** refresh 토큰 유효 기간 (예: 14d) */
+  @Matches(DURATION_PATTERN, { message: 'JWT_REFRESH_EXPIRES_IN must look like 15m, 1h, 14d' })
+  JWT_REFRESH_EXPIRES_IN!: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
   const env = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
   });
-  const errors = validateSync(env, { skipMissingProperties: false });
+  const problems = validateSync(env, { skipMissingProperties: false }).map(
+    (error) => `  - ${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`,
+  );
 
-  if (errors.length > 0) {
-    const details = errors
-      .map((error) => `  - ${error.property}: ${Object.values(error.constraints ?? {}).join(', ')}`)
-      .join('\n');
-    throw new Error(`Invalid environment variables:\n${details}`);
+  // 형식 검증을 통과한 값끼리 비교하는 규칙입니다.
+  if (problems.length === 0) {
+    problems.push(...crossFieldProblems(env));
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`Invalid environment variables:\n${problems.join('\n')}`);
   }
 
   return env;
+}
+
+/** 기간은 1초 이상이어야 합니다. jsonwebtoken에 초 단위로 넘길 때 0이 되지 않게 합니다. */
+const MIN_TOKEN_TTL_MS = 1000;
+
+function crossFieldProblems(env: EnvironmentVariables): string[] {
+  const problems: string[] = [];
+
+  for (const key of ['JWT_ACCESS_EXPIRES_IN', 'JWT_REFRESH_EXPIRES_IN'] as const) {
+    if (parseDurationMs(env[key]) < MIN_TOKEN_TTL_MS) {
+      problems.push(`  - ${key}: must be at least 1s`);
+    }
+  }
+
+  if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) {
+    problems.push('  - JWT_REFRESH_SECRET: must be different from JWT_ACCESS_SECRET');
+  }
+
+  return problems;
 }

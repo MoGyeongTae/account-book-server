@@ -24,7 +24,7 @@ export function configureApp(app: INestApplication): void {
     }),
   );
 
-  // refresh 토큰을 httpOnly 쿠키로 주고받을 예정이라 credentials를 허용합니다.
+  // refresh 토큰을 httpOnly 쿠키로 주고받으므로 credentials를 허용합니다.
   app.enableCors({
     origin: config.get('FRONTEND_ORIGIN', { infer: true }),
     credentials: true,
@@ -40,6 +40,8 @@ export function setupSwagger(app: INestApplication): void {
       .setTitle('Account Book API')
       .setDescription('가계부 백엔드 API')
       .setVersion('0.1.0')
+      .addBearerAuth()
+      .addCookieAuth('refresh_token')
       .build(),
   );
 
