@@ -107,7 +107,7 @@ DB에 연결할 수 없으면 `503`과 `{"status":"error","database":"down", ...
 | `JWT_REFRESH_SECRET`     | ✅   |                         | refresh 토큰 해시 키 (32자 이상)        |
 | `JWT_REFRESH_EXPIRES_IN` | ✅   |                         | refresh 토큰 유효 기간 (예: `14d`)      |
 
-기간은 정수와 단위(`ms`, `s`, `m`, `h`, `d`)로 씁니다. 비밀 값은 아래 명령으로 만들고, access와 refresh에 서로 다른 값을 넣으세요.
+기간은 양의 정수와 단위(`ms`, `s`, `m`, `h`, `d`)로 쓰고, 1초 이상이어야 합니다. 비밀 값은 아래 명령으로 만들고, access와 refresh에 서로 다른 값을 넣으세요(같으면 서버가 시작되지 않습니다).
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
@@ -159,18 +159,19 @@ access 토큰은 **응답 본문 + `Authorization: Bearer` 헤더**, refresh 토
 
 - 비밀번호는 argon2id로 해시합니다.
 - DB(`refresh_tokens`)에는 refresh 토큰의 HMAC-SHA256 해시만 저장합니다.
-- `/api/auth/refresh`를 호출할 때마다 refresh 토큰을 새로 바꿉니다(rotation). 이미 바뀐(폐기된) 토큰이 다시 오면 탈취로 보고 그 사용자의 refresh 토큰을 모두 폐기합니다(재사용 감지). 이때 사용자는 모든 기기에서 다시 로그인해야 합니다.
+- `/api/auth/refresh`를 호출할 때마다 refresh 토큰을 새로 바꿉니다(rotation). rotation으로 이미 바뀐 토큰이 다시 오면 탈취로 보고 그 사용자의 refresh 토큰을 모두 폐기합니다(재사용 감지). 이때 사용자는 모든 기기에서 다시 로그인해야 합니다.
+- 로그아웃으로 폐기된 토큰이 다시 오면 401과 쿠키 삭제만 합니다. 다른 기기의 세션은 그대로 유지됩니다.
 - 쿠키 path가 `/api/auth`라서 refresh 쿠키는 인증 API에만 실립니다. 다른 API는 Bearer 토큰만 봅니다.
 
 ### 엔드포인트
 
-| 메서드 | 경로                | 인증   | 성공                                                 | 실패                                          |
-| ------ | ------------------- | ------ | ---------------------------------------------------- | --------------------------------------------- |
-| POST   | `/api/auth/signup`  |        | 201 `{ accessToken, user: { id, email } }` + 쿠키    | 400 형식 오류, 409 이미 가입된 이메일         |
-| POST   | `/api/auth/login`   |        | 200 `{ accessToken, user: { id, email } }` + 쿠키    | 401 이메일 또는 비밀번호 틀림 (구분하지 않음) |
-| POST   | `/api/auth/refresh` | 쿠키   | 200 `{ accessToken, user: { id, email } }` + 새 쿠키 | 401 (쿠키를 지움)                             |
-| POST   | `/api/auth/logout`  | 쿠키   | 204 (토큰 폐기, 쿠키 삭제)                           | 쿠키가 없어도 204                             |
-| GET    | `/api/auth/me`      | Bearer | 200 `{ id, email, createdAt }`                       | 401                                           |
+| 메서드 | 경로                | 인증   | 성공                                                 | 실패                                                  |
+| ------ | ------------------- | ------ | ---------------------------------------------------- | ----------------------------------------------------- |
+| POST   | `/api/auth/signup`  |        | 201 `{ accessToken, user: { id, email } }` + 쿠키    | 400 형식 오류, 409 이미 가입된 이메일                 |
+| POST   | `/api/auth/login`   |        | 200 `{ accessToken, user: { id, email } }` + 쿠키    | 401 이메일 또는 비밀번호 틀림 (구분하지 않음)         |
+| POST   | `/api/auth/refresh` | 쿠키   | 200 `{ accessToken, user: { id, email } }` + 새 쿠키 | 401 (쿠키를 지움). 500 등 일시적 오류에는 쿠키를 남김 |
+| POST   | `/api/auth/logout`  | 쿠키   | 204 (토큰 폐기, 쿠키 삭제)                           | 쿠키가 없어도 204                                     |
+| GET    | `/api/auth/me`      | Bearer | 200 `{ id, email, createdAt }`                       | 401                                                   |
 
 - 요청 본문(signup, login): `{ "email": string, "password": string }`. 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 저장·비교합니다. 비밀번호는 가입 시 8~128자입니다.
 - 가입하면 바로 로그인된 상태가 됩니다(login과 같은 응답과 쿠키).
@@ -219,5 +220,11 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 - 서버 `.env`의 `FRONTEND_ORIGIN`은 프론트 주소(기본 `http://localhost:3000`)와 정확히 같아야 합니다. CORS가 이 origin만 `credentials: true`로 허용합니다.
 - 프론트는 `fetch(..., { credentials: "include" })`로 호출해야 refresh 쿠키가 저장되고 전송됩니다. refresh/logout 호출에도 같은 옵션이 필요합니다.
-- access 토큰은 메모리에만 두고, 새로고침 뒤에는 `POST /api/auth/refresh`로 다시 받습니다.
+- 토큰 저장 방식(오너 확정):
+  - access 토큰은 프론트가 `localStorage`에 저장하고, API 요청마다 `Authorization: Bearer <accessToken>` 헤더로 보냅니다.
+  - refresh 토큰은 httpOnly 쿠키로만 오가므로 프론트 코드에서 읽거나 저장하지 않습니다.
+  - API가 401을 주면(access 토큰 만료 등) `POST /api/auth/refresh`(`credentials: "include"`)로 새 access 토큰을 받아 `localStorage`를 갱신하고 원래 요청을 다시 보냅니다. refresh도 401이면 `localStorage`의 토큰을 지우고 로그인 화면으로 보냅니다.
+  - 로그아웃할 때는 `POST /api/auth/logout`(`credentials: "include"`)을 호출하고 `localStorage`의 access 토큰도 지웁니다.
+- refresh 토큰은 호출할 때마다 바뀌므로, 여러 요청이 동시에 401을 받아도 refresh는 한 번만 호출하고 나머지는 그 결과를 기다리게 하세요. 같은 쿠키로 refresh가 동시에 여러 번 나가면 재사용으로 판정되어 모든 기기에서 로그아웃됩니다.
+- refresh가 500 같은 일시적 오류로 실패하면 서버는 쿠키를 지우지 않습니다. 이때는 로그아웃시키지 말고 잠시 뒤 다시 시도해도 됩니다.
 - `SameSite=Lax` 쿠키라서 프론트와 API가 **같은 사이트**여야 합니다. 로컬의 `localhost:3000` ↔ `localhost:4000`은 같은 사이트입니다. 배포할 때는 `app.example.com`과 `api.example.com`처럼 같은 등록 도메인 아래에 두세요. 서로 다른 도메인(예: `*.vercel.app`과 `*.onrender.com`)이면 쿠키가 전송되지 않습니다.
