@@ -1,0 +1,15 @@
+// Prisma 스키마
+// - DATABASE_URL: 앱 런타임 연결 (Supabase에서는 pooler 6543, ?pgbouncer=true)
+// - DIRECT_URL : 마이그레이션용 직결 (Supabase에서는 5432)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// 모델은 다음 단계에서 추가합니다.
