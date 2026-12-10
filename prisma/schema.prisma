@@ -20,6 +20,7 @@ model User {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   refreshTokens RefreshToken[]
+  transactions  Transaction[]
 
   @@map("users")
 }
@@ -40,4 +41,49 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+enum TransactionType {
+  income
+  expense
+
+  @@map("transaction_type")
+}
+
+/// 프론트 app/_constants/categories.ts와 같은 코드입니다. 라벨과 type별 묶음은 src/categories/categories.constants.ts에 있습니다.
+enum TransactionCategory {
+  // income
+  SALARY
+  SIDE_INCOME
+  INTEREST
+  ALLOWANCE
+  REFUND
+  // expense
+  FOOD
+  TRANSPORT
+  SHOPPING
+  SUBSCRIPTION
+  MEDICAL
+
+  @@map("transaction_category")
+}
+
+/// 거래 내역. type과 category 조합은 서버에서 검증합니다.
+model Transaction {
+  id        String              @id @default(uuid()) @db.Uuid
+  userId    String              @map("user_id") @db.Uuid
+  type      TransactionType
+  /// 날짜만 저장합니다. 서버는 YYYY-MM-DD를 UTC 자정 Date로 바꿔 주고받습니다.
+  date      DateTime            @db.Date
+  category  TransactionCategory
+  /// 원 단위 양의 정수 (1 ~ 1,000,000,000)
+  amount    Int
+  memo      String              @default("") @db.VarChar(200)
+  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("transactions")
 }
