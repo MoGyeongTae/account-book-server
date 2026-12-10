@@ -3,15 +3,15 @@ import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
-  IsNotEmpty,
-  IsOptional,
   IsString,
   IsUrl,
   Matches,
   Max,
   Min,
+  MinLength,
   validateSync,
 } from 'class-validator';
+import { DURATION_PATTERN } from '../common/duration';
 
 export enum NodeEnv {
   Development = 'development',
@@ -45,26 +45,23 @@ export class EnvironmentVariables {
   @Matches(POSTGRES_URL, { message: 'DIRECT_URL must be a postgresql:// URL' })
   DIRECT_URL!: string;
 
-  // JWT 값은 인증 단계에서 필수로 바꿉니다. 지금은 자리 표시자입니다.
-  @IsOptional()
+  /** access JWT 서명 키. 운영에서는 충분히 긴 무작위 값을 쓰세요. */
   @IsString()
-  @IsNotEmpty()
-  JWT_ACCESS_SECRET?: string;
+  @MinLength(32, { message: 'JWT_ACCESS_SECRET must be at least 32 characters' })
+  JWT_ACCESS_SECRET!: string;
 
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  JWT_ACCESS_EXPIRES_IN?: string;
+  /** access JWT 유효 기간 (예: 15m) */
+  @Matches(DURATION_PATTERN, { message: 'JWT_ACCESS_EXPIRES_IN must look like 15m, 1h, 14d' })
+  JWT_ACCESS_EXPIRES_IN!: string;
 
-  @IsOptional()
+  /** refresh 토큰 해시(HMAC-SHA256) 키. access 키와 다른 값을 쓰세요. */
   @IsString()
-  @IsNotEmpty()
-  JWT_REFRESH_SECRET?: string;
+  @MinLength(32, { message: 'JWT_REFRESH_SECRET must be at least 32 characters' })
+  JWT_REFRESH_SECRET!: string;
 
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  JWT_REFRESH_EXPIRES_IN?: string;
+  /** refresh 토큰 유효 기간 (예: 14d) */
+  @Matches(DURATION_PATTERN, { message: 'JWT_REFRESH_EXPIRES_IN must look like 15m, 1h, 14d' })
+  JWT_REFRESH_EXPIRES_IN!: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
