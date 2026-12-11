@@ -9,6 +9,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { BUDGET_MESSAGES } from '../src/budgets/budgets.constants';
+import { resolveBudgetPeriod } from '../src/common/date-only';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 interface BudgetBody {
@@ -65,9 +66,21 @@ describe('월 예산 (e2e)', () => {
     return (res.body as { accessToken: string }).accessToken;
   }
 
+  /**
+   * GET 응답에는 예산 시작일과 기간도 들어 있습니다. 이 파일의 사용자는 시작일을 바꾸지 않으므로
+   * 기본값(1, 그 달 1일 ~ 말일)인지 확인하고 나머지 필드만 돌려줍니다.
+   */
   async function getBudget(token: string, month: string): Promise<BudgetBody> {
     const res = await http().get('/api/budgets').query({ month }).set(auth(token)).expect(200);
-    return res.body as BudgetBody;
+    const { cycleStartDay, period, ...budget } = res.body as BudgetBody & {
+      cycleStartDay: number;
+      period: { from: string; to: string };
+    };
+    expect({ cycleStartDay, period }).toEqual({
+      cycleStartDay: 1,
+      period: resolveBudgetPeriod(month, 1),
+    });
+    return budget;
   }
 
   async function putBudget(token: string, month: string, amount: number | null) {

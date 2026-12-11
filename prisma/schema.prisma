@@ -13,11 +13,13 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                  String   @id @default(uuid()) @db.Uuid
+  email               String   @unique
+  passwordHash        String   @map("password_hash")
+  /// 예산 월이 시작하는 날(1 ~ 28, 기본 1). 범위는 DB CHECK 제약으로도 지킵니다.
+  budgetCycleStartDay Int      @default(1) @map("budget_cycle_start_day")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   refreshTokens  RefreshToken[]
   transactions   Transaction[]

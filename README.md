@@ -29,8 +29,8 @@ src/
 ├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
 ├── summary/             # GET /api/summary/monthly: 월별 요약
-└── budgets/             # /api/budgets: 월 예산 (이월)
-prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken, Transaction, MonthlyBudget
+└── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
+prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget
 prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
@@ -139,7 +139,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역과 예산은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역과 예산은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -244,7 +244,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 | POST   | `/api/transactions`                  | 201 `Transaction`         | 400 형식 오류, type과 category 불일치                 |
 | PATCH  | `/api/transactions/:id`              | 200 `Transaction`         | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
 | DELETE | `/api/transactions/:id`              | 204                       | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
-| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 월별 요약             | 400 형식 오류                                         |
+| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약          | 400 형식 오류                                         |
 | GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
 
 `Transaction`은 프론트 타입과 같은 모양입니다.
@@ -271,7 +271,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
 
-월별 요약은 DB에서 `GROUP BY`로 집계합니다. `byCategory`와 `byDate`에는 내역이 있는 항목만 들어갑니다.
+월별 요약은 DB에서 `GROUP BY`로 집계합니다. `byCategory`와 `byDate`에는 내역이 있는 항목만 들어갑니다. 집계 기간은 사용자의 **예산 시작일**로 정한 예산 월 기간(`period`)입니다([예산 시작일과 예산 기간](#예산-시작일과-예산-기간) 참고). 시작일이 기본값 1이면 그 달 1일 ~ 말일입니다.
 
 ```json
 {
@@ -287,12 +287,15 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "byDate": [
     { "date": "2026-12-01", "income": 3000000, "expense": 50000 },
     { "date": "2026-12-10", "income": 0, "expense": 12000 }
-  ]
+  ],
+  "cycleStartDay": 1,
+  "period": { "from": "2026-12-01", "to": "2026-12-31" }
 }
 ```
 
 - `byCategory`: income 먼저, 같은 type 안에서는 합계 내림차순.
-- `byDate`: 날짜 오름차순.
+- `byDate`: 날짜 오름차순. 시작일이 1이 아니면 두 달에 걸칩니다(예: 시작일 25의 2026-12는 `2026-11-25` ~ `2026-12-24`).
+- `cycleStartDay`, `period`: 집계에 쓴 예산 시작일과 기간(양 끝 포함).
 
 카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
 
@@ -302,13 +305,24 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 | 메서드 | 경로                         | 성공                    | 실패                                                    |
 | ------ | ---------------------------- | ----------------------- | ------------------------------------------------------- |
-| GET    | `/api/budgets?month=YYYY-MM` | 200 `Budget`            | 400 month가 없거나 형식 오류                            |
+| GET    | `/api/budgets?month=YYYY-MM` | 200 `Budget` + 기간     | 400 month가 없거나 형식 오류                            |
 | PUT    | `/api/budgets/:month`        | 200 `Budget`            | 400 month 형식 오류, amount가 정수/null이 아님, 범위 밖 |
 | DELETE | `/api/budgets/:month`        | 204 (기록이 없어도 204) | 400 month 형식 오류                                     |
+| GET    | `/api/budgets/settings`      | 200 `{ cycleStartDay }` |                                                         |
+| PUT    | `/api/budgets/settings`      | 200 `{ cycleStartDay }` | 400 cycleStartDay가 없거나 1 ~ 28 정수가 아님           |
 
 ```json
-{ "month": "2027-02", "amount": 500000, "isInherited": true, "sourceMonth": "2026-12" }
+{
+  "month": "2027-02",
+  "amount": 500000,
+  "isInherited": true,
+  "sourceMonth": "2026-12",
+  "cycleStartDay": 1,
+  "period": { "from": "2027-02-01", "to": "2027-02-28" }
+}
 ```
+
+`GET /api/budgets`만 `cycleStartDay`와 `period`를 함께 돌려줍니다. `PUT /api/budgets/:month` 응답은 `{ month, amount, isInherited, sourceMonth }` 그대로입니다.
 
 - 예산은 **이월**됩니다. 어떤 달에 예산을 정하면, 따로 정한 달이 나오기 전까지 이후 모든 달에 같은 예산이 적용됩니다.
 - `GET`은 요청한 달 이하에서 가장 최근 기록을 찾습니다.
@@ -322,3 +336,30 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `DELETE`는 그 달에 따로 정한 예산(또는 해제) 기록을 지웁니다. 그 달은 다시 이전 달 예산을 이어받습니다. 기록이 없어도 204입니다.
 - 예: 2026-12에 50만 원 → 2027-03에 70만 원 → 2027-06에 null이면, 2027-01~02는 50만 원(이월), 2027-03~05는 70만 원, 2027-06부터는 예산 없음. 2027-03을 DELETE하면 2027-03~05도 50만 원을 이어받습니다.
 - DB에는 `monthly_budgets`(사용자·월마다 한 행, `(user_id, month)` 유일)로 저장합니다.
+
+### 예산 시작일과 예산 기간
+
+월급날에 맞춰 "이번 달"을 정할 수 있게, 사용자마다 **예산 시작일**(`cycleStartDay`, 1 ~ 28, 기본 1)을 둡니다. 예산 월 `YYYY-MM`이 실제로 덮는 날짜(`period`, 양 끝 포함)는 아래 규칙으로 정합니다.
+
+- 시작일 **1**: 그 달 1일 ~ 말일. 2026-12 → `2026-12-01` ~ `2026-12-31`, 2028-02 → `2028-02-01` ~ `2028-02-29`(윤년)
+- 시작일 **2 ~ 28**: 전달 시작일 ~ 그 달 (시작일 - 1)일. 예산 월 이름은 기간이 **끝나는** 달입니다.
+  - 시작일 25, 2026-12 → `2026-11-25` ~ `2026-12-24`
+  - 시작일 25, 2026-01 → `2025-12-25` ~ `2026-01-24` (해 넘김)
+  - 시작일 2, 2026-12 → `2026-11-02` ~ `2026-12-01`
+  - 시작일 28, 2028-03 → `2028-02-28` ~ `2028-03-27` (2027-03도 `2027-02-28` ~ `2027-03-27`)
+- 29 ~ 31은 받지 않습니다(달마다 없는 날이 생기므로). 그래서 연속한 예산 월은 빈틈이나 겹침 없이 이어집니다.
+
+예산(`GET /api/budgets`), 월별 요약의 합계(`incomeTotal`, `expenseTotal`, `balance`), 카테고리별·날짜별 합계(`byCategory`, `byDate`)가 모두 같은 기간을 씁니다. 시작일을 바꾸면 이후 조회부터 바로 새 기간이 적용되고, 저장된 예산 금액과 거래 내역은 바뀌지 않습니다. 기간 계산은 `src/common/date-only.ts`의 `resolveBudgetPeriod`에 있고, 날짜는 거래 내역과 같이 날짜만(`YYYY-MM-DD`, UTC 자정) 다룹니다.
+
+- `PUT /api/budgets/settings` 본문은 `{ "cycleStartDay": number }` 하나만 받습니다. 1 ~ 28 정수만 받고 0, 29, 소수(`1.5`), 숫자 문자열(`"25"`), 누락은 400입니다(메시지 `예산 시작일은 1 ~ 28 사이의 정수여야 합니다.`).
+- 시작일은 사용자마다 따로 저장합니다(`users.budget_cycle_start_day`, DB CHECK 1 ~ 28). 다른 사용자의 요약·예산에는 영향을 주지 않습니다.
+- 목록 API(`GET /api/transactions`)는 그대로입니다. 예산 월의 내역을 보려면 응답의 `period`를 `?from=...&to=...`로 넘기세요.
+
+```bash
+curl -X PUT http://localhost:4000/api/budgets/settings -H 'Authorization: Bearer <accessToken>' \
+  -H 'Content-Type: application/json' -d '{"cycleStartDay":25}'
+# {"cycleStartDay":25}
+
+curl 'http://localhost:4000/api/summary/monthly?month=2026-12' -H 'Authorization: Bearer <accessToken>'
+# { "month": "2026-12", ..., "cycleStartDay": 25, "period": { "from": "2026-11-25", "to": "2026-12-24" } }
+```

@@ -496,6 +496,9 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
           { date: '2023-10-25', income: 2_000_000_000, expense: 0 },
           { date: '2023-10-31', income: 1234, expense: 1500 },
         ],
+        // 예산 시작일 기본값 1: 기존 필드는 그대로이고 기간은 그 달 1일 ~ 말일입니다.
+        cycleStartDay: 1,
+        period: { from: '2023-10-01', to: '2023-10-31' },
       });
     });
 
@@ -525,6 +528,8 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         balance: 0,
         byCategory: [],
         byDate: [],
+        cycleStartDay: 1,
+        period: { from: '2000-01-01', to: '2000-01-31' },
       });
     });
 
