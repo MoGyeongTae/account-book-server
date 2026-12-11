@@ -24,6 +24,7 @@ model User {
   refreshTokens  RefreshToken[]
   transactions   Transaction[]
   monthlyBudgets MonthlyBudget[]
+  recurringRules RecurringRule[]
 
   @@map("users")
 }
@@ -73,20 +74,26 @@ enum TransactionCategory {
 
 /// 거래 내역. type과 category 조합은 서버에서 검증합니다.
 model Transaction {
-  id        String              @id @default(uuid()) @db.Uuid
-  userId    String              @map("user_id") @db.Uuid
-  type      TransactionType
+  id              String              @id @default(uuid()) @db.Uuid
+  userId          String              @map("user_id") @db.Uuid
+  type            TransactionType
   /// 날짜만 저장합니다. 서버는 YYYY-MM-DD를 UTC 자정 Date로 바꿔 주고받습니다.
-  date      DateTime            @db.Date
-  category  TransactionCategory
+  date            DateTime            @db.Date
+  category        TransactionCategory
   /// 원 단위 양의 정수 (1 ~ 1,000,000,000)
-  amount    Int
-  memo      String              @default("") @db.VarChar(200)
-  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  amount          Int
+  memo            String              @default("") @db.VarChar(200)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// 반복 규칙의 한 달 발생분을 수정해서 저장한 내역이면 그 규칙 id. 규칙을 지우면 null이 되고 내역은 남습니다.
+  recurringRuleId String?             @map("recurring_rule_id") @db.Uuid
+  /// 반복 규칙의 어느 달 발생분인지 ("YYYY-MM")
+  recurringMonth  String?             @map("recurring_month") @db.VarChar(7)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recurringRule RecurringRule? @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
 
+  @@unique([recurringRuleId, recurringMonth])
   @@index([userId, date])
   @@map("transactions")
 }
@@ -106,4 +113,47 @@ model MonthlyBudget {
 
   @@unique([userId, month])
   @@map("monthly_budgets")
+}
+
+/// 반복 수입/지출 규칙. 매달 dayOfMonth일(말일보다 크면 말일)에 내역이 자동으로 생긴 것처럼 보입니다.
+/// 범위 제약(금액, 날짜, 월 형식, endMonth >= startMonth)은 DB CHECK 제약으로도 지킵니다.
+model RecurringRule {
+  id         String              @id @default(uuid()) @db.Uuid
+  userId     String              @map("user_id") @db.Uuid
+  type       TransactionType
+  category   TransactionCategory
+  /// 원 단위 양의 정수 (1 ~ 1,000,000,000)
+  amount     Int
+  memo       String              @default("") @db.VarChar(200)
+  /// 1 ~ 31. 그 달에 없는 날이면 말일로 당깁니다.
+  dayOfMonth Int                 @map("day_of_month")
+  /// 첫 달 "YYYY-MM" (포함)
+  startMonth String              @map("start_month") @db.VarChar(7)
+  /// 마지막 달 "YYYY-MM" (포함). null이면 끝없이 반복합니다.
+  endMonth   String?             @map("end_month") @db.VarChar(7)
+  isActive   Boolean             @default(true) @map("is_active")
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skips        RecurringSkip[]
+  transactions Transaction[]
+
+  @@index([userId])
+  @@map("recurring_rules")
+}
+
+/// 반복 규칙의 한 달을 건너뛴 기록
+model RecurringSkip {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  ruleId    String   @map("rule_id") @db.Uuid
+  /// "YYYY-MM"
+  month     String   @db.VarChar(7)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  rule RecurringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, month])
+  @@map("recurring_skips")
 }

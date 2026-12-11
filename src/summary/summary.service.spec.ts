@@ -9,13 +9,17 @@ describe('SummaryService', () => {
   let service: SummaryService;
   let groupBy: jest.Mock;
   let findUnique: jest.Mock;
+  let ruleFindMany: jest.Mock;
 
   beforeEach(() => {
     groupBy = jest.fn();
     findUnique = jest.fn().mockResolvedValue({ budgetCycleStartDay: 1 });
+    // 반복 규칙이 없으면 예정 항목 없이 기존과 같습니다.
     service = new SummaryService({
-      transaction: { groupBy },
+      transaction: { groupBy, findMany: jest.fn().mockResolvedValue([]) },
       user: { findUnique },
+      recurringRule: { findMany: (ruleFindMany = jest.fn().mockResolvedValue([])) },
+      recurringSkip: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService);
   });
 
@@ -113,6 +117,82 @@ describe('SummaryService', () => {
       ],
       cycleStartDay: 1,
       period: { from: '2026-12-01', to: '2026-12-31' },
+    });
+  });
+
+  describe('반복 규칙 예정 항목', () => {
+    const rule = (id: string, overrides: object) => ({
+      id,
+      type: 'expense',
+      category: 'SUBSCRIPTION',
+      amount: 43000,
+      memo: '인터넷',
+      dayOfMonth: 21,
+      startMonth: '2026-01',
+      endMonth: null,
+      isActive: true,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      findUnique.mockResolvedValue({ budgetCycleStartDay: 25 });
+      ruleFindMany.mockResolvedValue([
+        rule('33333333-3333-4333-8333-333333333333', {
+          type: 'income',
+          category: 'SALARY',
+          amount: 1_200_000,
+          dayOfMonth: 10,
+        }),
+        rule('44444444-4444-4444-8444-444444444444', { dayOfMonth: 21 }),
+      ]);
+    });
+
+    function mockGroups(): void {
+      groupBy
+        .mockResolvedValueOnce([
+          { type: 'expense', category: 'SUBSCRIPTION', _sum: { amount: 1000 } },
+        ])
+        .mockResolvedValueOnce([
+          { date: day('2026-12-10'), type: 'expense', _sum: { amount: 1000 } },
+        ]);
+    }
+
+    it('기간 안의 예정 항목을 합계·카테고리·날짜에 더한다', async () => {
+      mockGroups();
+      // 시작일 25의 2026-12: 2026-11-25 ~ 2026-12-24
+      const result = await service.monthly(USER_ID, '2026-12', { today: '2026-12-15' });
+      expect(result).toMatchObject({
+        incomeTotal: 1_200_000,
+        expenseTotal: 44000,
+        balance: 1_200_000 - 44000,
+        byCategory: [
+          { type: 'income', category: 'SALARY', total: 1_200_000 },
+          { type: 'expense', category: 'SUBSCRIPTION', total: 44000 },
+        ],
+        byDate: [
+          { date: '2026-12-10', income: 1_200_000, expense: 1000 },
+          { date: '2026-12-21', income: 0, expense: 43000 },
+        ],
+      });
+    });
+
+    it('includeUpcoming=false면 today 뒤의 예정 항목을 모든 합계에서 뺀다', async () => {
+      mockGroups();
+      const result = await service.monthly(USER_ID, '2026-12', {
+        today: '2026-12-15',
+        includeUpcoming: false,
+      });
+      expect(result).toMatchObject({
+        incomeTotal: 1_200_000,
+        expenseTotal: 1000,
+        balance: 1_199_000,
+        byCategory: [
+          { type: 'income', category: 'SALARY', total: 1_200_000 },
+          { type: 'expense', category: 'SUBSCRIPTION', total: 1000 },
+        ],
+        byDate: [{ date: '2026-12-10', income: 1_200_000, expense: 1000 }],
+      });
     });
   });
 });

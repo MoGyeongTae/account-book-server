@@ -29,8 +29,9 @@ src/
 ├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
 ├── summary/             # GET /api/summary/monthly: 월별 요약
-└── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
-prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget
+├── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
+└── recurring/           # /api/recurring: 반복 수입/지출 규칙, 예정 항목 계산(recurring-projection.ts)
+prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget, RecurringRule, RecurringSkip
 prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
@@ -71,8 +72,8 @@ npm run prisma:deploy    # prisma migrate deploy (DIRECT_URL로 연결)
 ```
 
 - `migrate deploy`는 아직 적용하지 않은 마이그레이션만 순서대로 적용합니다. 데이터를 지우거나 새 마이그레이션을 만들지 않으므로 Supabase(개발·운영 모두)에는 이 명령을 씁니다.
-- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions`, `monthly_budgets` 테이블과 `_prisma_migrations` 테이블이 보입니다.
-- 네 테이블 모두 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
+- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions`, `monthly_budgets`, `recurring_rules`, `recurring_skips` 테이블과 `_prisma_migrations` 테이블이 보입니다.
+- 여섯 테이블 모두 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
 - 연결 오류가 나면 `DIRECT_URL`을 확인하세요(위의 IPv4 안내 참고).
 
 `prisma/schema.prisma`를 고쳐 **새 마이그레이션을 만들 때**만 `npm run prisma:migrate`(`prisma migrate dev`)를 씁니다. 이 명령은 DB를 초기화할 수 있으니 버리는 개발용 DB에서만 실행하세요.
@@ -139,7 +140,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역과 예산은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일·반복 규칙 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역, 예산, 반복 규칙은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -247,7 +248,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 | GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약          | 400 형식 오류                                         |
 | GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
 
-`Transaction`은 프론트 타입과 같은 모양입니다.
+`Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개가 붙습니다([반복 수입/지출](#반복-수입지출) 참고). 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`입니다.
 
 ```json
 {
@@ -256,7 +257,11 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "date": "2026-12-10",
   "category": "FOOD",
   "amount": 12000,
-  "memo": "점심"
+  "memo": "점심",
+  "isRecurring": false,
+  "recurringRuleId": null,
+  "recurringMonth": null,
+  "isUpcoming": false
 }
 ```
 
@@ -270,6 +275,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
+- 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. 두 API 모두 `includeUpcoming`(`true`|`false`, 기본 `true`)과 `today`(`YYYY-MM-DD`, 기본 KST 오늘)를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
 
 월별 요약은 DB에서 `GROUP BY`로 집계합니다. `byCategory`와 `byDate`에는 내역이 있는 항목만 들어갑니다. 집계 기간은 사용자의 **예산 시작일**로 정한 예산 월 기간(`period`)입니다([예산 시작일과 예산 기간](#예산-시작일과-예산-기간) 참고). 시작일이 기본값 1이면 그 달 1일 ~ 말일입니다.
 
@@ -298,6 +304,79 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `cycleStartDay`, `period`: 집계에 쓴 예산 시작일과 기간(양 끝 포함).
 
 카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
+
+## 반복 수입/지출
+
+"매달 10일 +1,200,000 급여", "매달 21일 -43,000 인터넷"처럼 매달 같은 날 생기는 수입·지출을 규칙으로 저장합니다. 규칙을 만들면 매달 그 날짜에 내역이 있는 것처럼 `GET /api/transactions`와 `GET /api/summary/monthly`에 **자동으로** 나타납니다. 모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 본인의 규칙만 다룹니다. 없는 id와 남의 규칙은 똑같이 404입니다.
+
+| 메서드 | 경로                                    | 성공                              | 실패                                                                                        |
+| ------ | --------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------- |
+| GET    | `/api/recurring`                        | 200 `{ rules, monthly...Total }`  |                                                                                             |
+| POST   | `/api/recurring`                        | 201 `RecurringRule`               | 400 형식 오류, type과 category 불일치, 반복일 1 ~ 31 밖, 종료 월 < 시작 월                  |
+| PATCH  | `/api/recurring/:id`                    | 200 `RecurringRule`               | 400 (id가 UUID가 아님 포함), 404 없거나 남의 규칙                                           |
+| DELETE | `/api/recurring/:id`                    | 204                               | 400 id가 UUID가 아님, 404                                                                   |
+| PUT    | `/api/recurring/:id/occurrences/:month` | 200 `Transaction` (저장된 발생분) | 400 형식 오류, month가 규칙 기간 밖, date가 그 달 밖, category 불일치, 404 없거나 남의 규칙 |
+| DELETE | `/api/recurring/:id/occurrences/:month` | 204 (이미 건너뛰었어도 204)       | 400 형식 오류, month가 규칙 기간 밖, 404 없거나 남의 규칙                                   |
+
+```json
+{
+  "id": "uuid",
+  "type": "income",
+  "category": "SALARY",
+  "amount": 1200000,
+  "memo": "월급",
+  "dayOfMonth": 10,
+  "startMonth": "2026-12",
+  "endMonth": null,
+  "isActive": true
+}
+```
+
+- `type`, `category`, `amount`, `memo`: 거래 내역과 같은 규칙입니다(type과 category 조합 검사 포함). PATCH에서 하나만 보내도 기존 값과 합쳐 검사합니다.
+- `dayOfMonth`: 1 ~ 31 정수. 그 달에 없는 날이면 **말일로 당깁니다**(31 → 4월 30일, 2월 28일, 윤년 2월 29일).
+- `startMonth`: 첫 달(`YYYY-MM`, 포함). 빼면 KST 이번 달입니다.
+- `endMonth`: 마지막 달(`YYYY-MM`, 포함). 빼거나 `null`이면 끝없이 반복합니다. `startMonth`보다 빠르면 400입니다(DB CHECK 제약도 같습니다). PATCH에서 `null`을 보내면 끝을 없앱니다.
+- `isActive`: `false`면 예정 항목을 만들지 않습니다(일시 중지). 이미 저장한 발생분은 그대로 보입니다.
+- `GET /api/recurring`은 `{ "rules": [...], "monthlyIncomeTotal": 1200000, "monthlyExpenseTotal": 43000 }`입니다. `rules`는 반복일 오름차순(같은 날은 만든 순서)이고, 두 합계는 **활성 규칙**(`isActive: true`)의 금액을 type별로 더한 한 달 금액입니다(시작/종료 월은 따지지 않습니다).
+- 규칙을 PATCH하면 아직 저장하지도 건너뛰지도 않은 **모든 달(지난 달 포함)**의 예정 항목이 바로 바뀝니다. 금액이 바뀌는 시점부터만 다르게 하려면 기존 규칙에 `endMonth`를 넣고 새 규칙을 만드세요.
+
+### 예정 항목 (projection)
+
+조회 범위(목록은 `month` 또는 `from`~`to`, 요약은 예산 시작일로 정한 `period`) 안에서, 활성 규칙마다 시작 월 ~ 종료 월(없으면 끝없음)의 각 달에 대해 (말일로 당긴) 날짜가 범위 안이고 그 달을 **저장(수정)하지도 건너뛰지도 않았으면** 예정 항목을 하나 만듭니다. 예정 항목은 DB에 저장되지 않고 조회할 때마다 계산합니다.
+
+- 예산 시작일이 25면 2026-12 요약의 기간은 2026-11-25 ~ 2026-12-24이므로, 반복일 24는 12-24, 25는 11-25, 26은 11-26으로 들어갑니다.
+- 거래 내역 응답의 모든 항목에 네 필드가 붙습니다.
+
+| 필드              | 직접 만든 내역 | 예정 항목                        | 저장된 발생분 (PUT occurrences) |
+| ----------------- | -------------- | -------------------------------- | ------------------------------- |
+| `id`              | UUID           | `"recurring:<ruleId>:<YYYY-MM>"` | UUID                            |
+| `isRecurring`     | `false`        | `true`                           | `true`                          |
+| `recurringRuleId` | `null`         | 규칙 id                          | 규칙 id                         |
+| `recurringMonth`  | `null`         | `"YYYY-MM"`                      | `"YYYY-MM"`                     |
+| `isUpcoming`      | `false`        | 날짜가 `today`보다 뒤면 `true`   | `false`                         |
+
+- `today`는 쿼리로 바꿀 수 있고(`today=2026-12-15`), 기본은 KST 오늘입니다. 오늘 날짜의 예정 항목은 `isUpcoming: false`입니다.
+- `includeUpcoming=false`면 `isUpcoming: true`인 항목을 목록에서 빼고, 요약의 `incomeTotal`, `expenseTotal`, `balance`, `byCategory`, `byDate`에서도 뺍니다. 기본(`true`)은 모두 포함합니다. `true`/`false` 외의 값은 400입니다.
+- 목록 정렬은 기존과 같이 날짜 내림차순, 같은 날짜는 생성 시각 내림차순입니다. 예정 항목은 규칙의 생성 시각을 쓰고, 마지막에 id로 순서를 고정합니다.
+- 예정 항목 id(`recurring:...`)로 `PATCH`/`DELETE /api/transactions/:id`를 부르면 400과 함께 occurrences API를 쓰라는 메시지를 돌려줍니다. 예정 항목은 아래의 PUT/DELETE occurrences로 수정하거나 건너뛰세요.
+- 규칙을 지우면 수정해서 저장한 발생분은 **일반 내역으로 남고**(`recurringRuleId`가 DB에서 `null`이 되며 응답은 `isRecurring: false`, `recurringMonth: null`), 예정 항목과 건너뛰기 기록은 사라집니다.
+
+### 한 달만 수정하거나 건너뛰기
+
+- `PUT /api/recurring/:id/occurrences/:month`: 그 달 발생분을 **실제 내역으로 저장**합니다(없으면 생성, 있으면 수정. 규칙과 달마다 하나). 그 달을 건너뛴 기록이 있으면 지웁니다. 본문은 모두 선택입니다.
+
+  ```json
+  { "amount": 1500000, "memo": "보너스 포함", "date": "2026-11-11", "category": "SALARY" }
+  ```
+
+  - 뺀 필드는 이미 저장한 발생분이 있으면 그 값, 없으면 규칙의 값(`date`는 그 달의 반복일)을 씁니다. `{}`를 보내면 규칙 값 그대로 저장합니다.
+  - `type`은 규칙을 따르므로 받지 않습니다(보내면 400). `category`는 규칙의 type에 맞아야 합니다.
+  - `date`는 `:month` 안의 날짜여야 합니다(아니면 400). 날짜를 옮겨도 그 달 발생분으로 취급하므로 예정 항목이 다시 생기지 않습니다.
+  - `:month`가 규칙의 시작 월 ~ 종료 월 밖이면 **400**입니다(규칙이 없거나 남의 규칙이면 404).
+  - 저장된 발생분은 일반 내역처럼 `PATCH /api/transactions/:id`로도 고칠 수 있습니다.
+
+- `DELETE /api/recurring/:id/occurrences/:month`: 그 달을 **건너뜁니다**. 저장해 둔 발생분이 있으면 지웁니다. 여러 번 불러도 204입니다. 건너뛴 달도 PUT으로 다시 저장할 수 있습니다.
+- 저장된 발생분을 `DELETE /api/transactions/:id`로 지우면 그 달은 건너뛴 것으로 기록되어 예정 항목으로 되살아나지 않습니다.
 
 ## 월 예산
 

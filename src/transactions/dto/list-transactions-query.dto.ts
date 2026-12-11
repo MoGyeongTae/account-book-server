@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsOptional } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsOptional } from 'class-validator';
 import { IsDateOnly, IsMonth } from '../../common/date-only.validators';
+import { toBooleanQuery } from '../../common/query-boolean';
 import { MESSAGES } from '../transactions.constants';
 
 /** month 하나, 또는 from과 to를 함께 보냅니다. 조합 규칙은 서비스에서 검사합니다. */
@@ -27,4 +29,25 @@ export class ListTransactionsQueryDto {
   @IsOptional()
   @IsDateOnly({ message: MESSAGES.date })
   to?: string;
+
+  @ApiProperty({
+    required: false,
+    type: Boolean,
+    default: true,
+    description:
+      'false면 오늘 이후의 반복 예정 항목(isUpcoming: true)을 빼고 돌려줍니다. 수정해서 저장한 발생분은 날짜와 관계없이 들어갑니다',
+  })
+  @IsOptional()
+  @Transform(toBooleanQuery)
+  @IsBoolean({ message: MESSAGES.includeUpcoming })
+  includeUpcoming?: boolean;
+
+  @ApiProperty({
+    required: false,
+    example: '2026-12-11',
+    description: 'isUpcoming 판단 기준 날짜 YYYY-MM-DD. 기본값은 한국 시간(KST) 오늘',
+  })
+  @IsOptional()
+  @IsDateOnly({ message: MESSAGES.today })
+  today?: string;
 }

@@ -20,6 +20,8 @@ function makeRow(overrides: Partial<Transaction> = {}): Transaction {
     memo: '점심',
     createdAt: new Date(),
     updatedAt: new Date(),
+    recurringRuleId: null,
+    recurringMonth: null,
     ...overrides,
   };
 }
@@ -79,6 +81,9 @@ describe('TransactionsService', () => {
     update: jest.Mock;
     deleteMany: jest.Mock;
   };
+  let recurringRule: { findMany: jest.Mock };
+  let recurringSkip: { upsert: jest.Mock };
+  let $transaction: jest.Mock;
 
   beforeEach(() => {
     transaction = {
@@ -88,7 +93,16 @@ describe('TransactionsService', () => {
       update: jest.fn(),
       deleteMany: jest.fn(),
     };
-    service = new TransactionsService({ transaction } as unknown as PrismaService);
+    // 반복 규칙이 없으면 예정 항목 없이 기존과 같습니다.
+    recurringRule = { findMany: jest.fn().mockResolvedValue([]) };
+    recurringSkip = { upsert: jest.fn() };
+    $transaction = jest.fn().mockResolvedValue([]);
+    service = new TransactionsService({
+      transaction,
+      recurringRule,
+      recurringSkip,
+      $transaction,
+    } as unknown as PrismaService);
   });
 
   describe('list', () => {
@@ -115,8 +129,98 @@ describe('TransactionsService', () => {
           category: 'FOOD',
           amount: 12000,
           memo: '점심',
+          isRecurring: false,
+          recurringRuleId: null,
+          recurringMonth: null,
+          isUpcoming: false,
         },
       ]);
+    });
+  });
+
+  describe('list와 반복 규칙', () => {
+    const RULE_ID = '33333333-3333-4333-8333-333333333333';
+    const rule = {
+      id: RULE_ID,
+      userId: USER_ID,
+      type: 'income',
+      category: 'SALARY',
+      amount: 1_200_000,
+      memo: '월급',
+      dayOfMonth: 10,
+      startMonth: '2026-01',
+      endMonth: null,
+      isActive: true,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date(),
+    };
+
+    beforeEach(() => {
+      recurringRule.findMany.mockResolvedValue([
+        rule,
+        { ...rule, id: '44444444-4444-4444-8444-444444444444', dayOfMonth: 20 },
+      ]);
+      transaction.findMany
+        .mockResolvedValueOnce([
+          makeRow({ date: new Date('2026-12-15T00:00:00Z') }),
+          makeRow({
+            id: '55555555-5555-4555-8555-555555555555',
+            date: new Date('2026-12-10T00:00:00Z'),
+            createdAt: new Date('2025-01-01T00:00:00Z'),
+          }),
+        ])
+        .mockResolvedValueOnce([]);
+      (recurringSkip as unknown as { findMany: jest.Mock }).findMany = jest
+        .fn()
+        .mockResolvedValue([]);
+    });
+
+    it('예정 항목을 날짜 내림차순으로 끼워 넣고 today 뒤는 isUpcoming', async () => {
+      const result = await service.list(USER_ID, { month: '2026-12', today: '2026-12-15' });
+      expect(result.map((t) => [t.id, t.date, t.isUpcoming])).toEqual([
+        ['recurring:44444444-4444-4444-8444-444444444444:2026-12', '2026-12-20', true],
+        [TX_ID, '2026-12-15', false],
+        // 같은 날짜는 생성 시각 내림차순: 규칙(2026-01-01)이 내역(2025-01-01)보다 먼저
+        [`recurring:${RULE_ID}:2026-12`, '2026-12-10', false],
+        ['55555555-5555-4555-8555-555555555555', '2026-12-10', false],
+      ]);
+      expect(result[2]).toEqual({
+        id: `recurring:${RULE_ID}:2026-12`,
+        type: 'income',
+        date: '2026-12-10',
+        category: 'SALARY',
+        amount: 1_200_000,
+        memo: '월급',
+        isRecurring: true,
+        recurringRuleId: RULE_ID,
+        recurringMonth: '2026-12',
+        isUpcoming: false,
+      });
+    });
+
+    it('includeUpcoming=false면 isUpcoming 항목을 뺀다', async () => {
+      const result = await service.list(USER_ID, {
+        month: '2026-12',
+        today: '2026-12-15',
+        includeUpcoming: false,
+      });
+      expect(result.map((t) => t.id)).toEqual([
+        TX_ID,
+        `recurring:${RULE_ID}:2026-12`,
+        '55555555-5555-4555-8555-555555555555',
+      ]);
+    });
+  });
+
+  describe('toTransactionResponse', () => {
+    it('규칙이 지워져 recurringRuleId가 null이면 일반 내역으로 보인다', async () => {
+      transaction.findMany.mockResolvedValue([makeRow({ recurringMonth: '2026-12' })]);
+      const [row] = await service.list(USER_ID, { month: '2026-12' });
+      expect(row).toMatchObject({
+        isRecurring: false,
+        recurringRuleId: null,
+        recurringMonth: null,
+      });
     });
   });
 
@@ -226,6 +330,7 @@ describe('TransactionsService', () => {
 
   describe('remove', () => {
     it('소유자 조건으로 지운다', async () => {
+      transaction.findFirst.mockResolvedValue(makeRow());
       transaction.deleteMany.mockResolvedValue({ count: 1 });
 
       await service.remove(USER_ID, TX_ID);
@@ -235,7 +340,31 @@ describe('TransactionsService', () => {
       });
     });
 
+    it('없거나 남의 내역이면 404이고 지우지 않는다', async () => {
+      transaction.findFirst.mockResolvedValue(null);
+      await expect(service.remove(USER_ID, TX_ID)).rejects.toThrow(MESSAGES.notFound);
+      expect(transaction.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('반복 규칙 발생분이면 그 달을 건너뛴 것으로 기록하며 지운다', async () => {
+      const RULE_ID = '33333333-3333-4333-8333-333333333333';
+      transaction.findFirst.mockResolvedValue(
+        makeRow({ recurringRuleId: RULE_ID, recurringMonth: '2026-12' }),
+      );
+      await service.remove(USER_ID, TX_ID);
+      expect(recurringSkip.upsert).toHaveBeenCalledWith({
+        where: { ruleId_month: { ruleId: RULE_ID, month: '2026-12' } },
+        create: { userId: USER_ID, ruleId: RULE_ID, month: '2026-12' },
+        update: {},
+      });
+      expect(transaction.deleteMany).toHaveBeenCalledWith({
+        where: { id: TX_ID, userId: USER_ID },
+      });
+      expect($transaction).toHaveBeenCalledTimes(1);
+    });
+
     it('지운 것이 없으면 404', async () => {
+      transaction.findFirst.mockResolvedValue(makeRow());
       transaction.deleteMany.mockResolvedValue({ count: 0 });
 
       await expect(service.remove(USER_ID, TX_ID)).rejects.toThrow(MESSAGES.notFound);

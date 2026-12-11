@@ -21,4 +21,9 @@ export const MESSAGES = {
   rangeConflict: 'month와 from/to는 함께 쓸 수 없습니다.',
   rangeOrder: 'from은 to보다 늦을 수 없습니다.',
   rangeTooLong: '조회 기간은 최대 1년입니다.',
+  includeUpcoming: 'includeUpcoming은 true 또는 false여야 합니다.',
+  today: 'today는 YYYY-MM-DD 형식의 올바른 날짜여야 합니다.',
+  virtualId:
+    '반복 규칙의 예정 항목(id가 recurring:으로 시작)은 여기서 수정하거나 삭제할 수 없습니다. ' +
+    'PUT 또는 DELETE /api/recurring/:ruleId/occurrences/:month를 사용하세요.',
 } as const;

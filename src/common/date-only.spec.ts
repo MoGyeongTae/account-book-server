@@ -1,9 +1,13 @@
 import {
   addOneYear,
+  clampDayOfMonth,
+  currentMonthInSeoul,
   formatDateOnly,
+  monthsBetween,
   parseDateOnly,
   parseMonth,
   resolveBudgetPeriod,
+  todayInSeoul,
 } from './date-only';
 
 describe('parseDateOnly / formatDateOnly', () => {
@@ -126,5 +130,49 @@ describe('resolveBudgetPeriod', () => {
 
   it.each(['2026-13', '2026-1', '2026-12-01', ''])('month %p는 RangeError', (month) => {
     expect(() => resolveBudgetPeriod(month, 1)).toThrow(RangeError);
+  });
+});
+
+describe('clampDayOfMonth', () => {
+  it.each([
+    ['2026-02', 31, '2026-02-28'],
+    ['2026-02', 29, '2026-02-28'],
+    ['2024-02', 31, '2024-02-29'],
+    ['2024-02', 29, '2024-02-29'],
+    ['2026-04', 31, '2026-04-30'],
+    ['2026-04', 30, '2026-04-30'],
+    ['2026-01', 31, '2026-01-31'],
+    ['2026-12', 1, '2026-12-01'],
+    ['2026-12', 10, '2026-12-10'],
+  ])('%s의 %i일 → %s (말일보다 크면 말일)', (month, day, expected) => {
+    expect(clampDayOfMonth(month, day)).toBe(expected);
+  });
+
+  it('월 형식이 틀리면 RangeError', () => {
+    expect(() => clampDayOfMonth('2026-13', 1)).toThrow(RangeError);
+  });
+});
+
+describe('monthsBetween', () => {
+  it('양 끝을 포함하고 해를 넘긴다', () => {
+    expect(monthsBetween('2026-11', '2027-02')).toEqual([
+      '2026-11',
+      '2026-12',
+      '2027-01',
+      '2027-02',
+    ]);
+  });
+
+  it('같은 달이면 하나, from > to면 빈 배열', () => {
+    expect(monthsBetween('2026-12', '2026-12')).toEqual(['2026-12']);
+    expect(monthsBetween('2026-12', '2026-11')).toEqual([]);
+  });
+});
+
+describe('todayInSeoul / currentMonthInSeoul', () => {
+  it('UTC 15시부터는 한국 날짜로 다음 날이다', () => {
+    expect(todayInSeoul(new Date('2026-12-31T14:59:59Z'))).toBe('2026-12-31');
+    expect(todayInSeoul(new Date('2026-12-31T15:00:00Z'))).toBe('2027-01-01');
+    expect(currentMonthInSeoul(new Date('2026-12-31T15:00:00Z'))).toBe('2027-01');
   });
 });

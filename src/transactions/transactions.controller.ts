@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  PipeTransform,
   Post,
   Query,
   UseGuards,
@@ -31,12 +32,28 @@ import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import { TransactionResponseDto } from './dto/transaction-response.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { VIRTUAL_ID_PREFIX } from '../recurring/recurring.constants';
 import { MESSAGES } from './transactions.constants';
 import { TransactionsService } from './transactions.service';
 
-const ParseIdPipe = new ParseUUIDPipe({
+const ParseUuidPipe = new ParseUUIDPipe({
   exceptionFactory: () => new BadRequestException(MESSAGES.id),
 });
+
+/**
+ * :id가 UUID인지 검사합니다.
+ * 반복 예정 항목 id("recurring:...")면 occurrences API를 쓰라는 400을 줍니다.
+ */
+export class ParseTransactionIdPipe implements PipeTransform<string, Promise<string>> {
+  transform(value: string): Promise<string> {
+    if (value.startsWith(VIRTUAL_ID_PREFIX)) {
+      throw new BadRequestException(MESSAGES.virtualId);
+    }
+    return ParseUuidPipe.transform(value, { type: 'param' });
+  }
+}
+
+const ParseIdPipe = new ParseTransactionIdPipe();
 
 @ApiTags('transactions')
 @ApiBearerAuth()
@@ -50,7 +67,9 @@ export class TransactionsController {
   @ApiOperation({
     summary: '내 거래 내역 목록',
     description:
-      'month(YYYY-MM) 또는 from과 to(YYYY-MM-DD, 양 끝 포함, 최대 1년) 중 하나로 조회합니다. 날짜 내림차순, 같은 날짜는 최근에 만든 순서입니다.',
+      'month(YYYY-MM) 또는 from과 to(YYYY-MM-DD, 양 끝 포함, 최대 1년) 중 하나로 조회합니다. 날짜 내림차순, 같은 날짜는 최근에 만든 순서입니다. ' +
+      '활성 반복 규칙의 발생분 중 아직 저장(수정)하지도 건너뛰지도 않은 것은 예정 항목(id "recurring:<ruleId>:<YYYY-MM>")으로 함께 들어갑니다. ' +
+      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 뺍니다.',
   })
   @ApiOkResponse({ type: [TransactionResponseDto] })
   @ApiBadRequestResponse({
@@ -83,7 +102,8 @@ export class TransactionsController {
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: TransactionResponseDto })
   @ApiBadRequestResponse({
-    description: 'id가 UUID가 아님, 형식 오류, type과 category 조합 불일치',
+    description:
+      'id가 UUID가 아님(반복 예정 항목 id면 occurrences API 안내), 형식 오류, type과 category 조합 불일치',
   })
   @ApiNotFoundResponse({ description: '없거나 다른 사용자의 내역' })
   update(
@@ -96,10 +116,16 @@ export class TransactionsController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: '거래 내역 삭제' })
+  @ApiOperation({
+    summary: '거래 내역 삭제',
+    description:
+      '반복 규칙의 발생분을 수정해서 저장한 내역을 지우면 그 달은 건너뛴 것으로 기록되어 예정 항목으로 다시 나타나지 않습니다.',
+  })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiNoContentResponse()
-  @ApiBadRequestResponse({ description: 'id가 UUID가 아님' })
+  @ApiBadRequestResponse({
+    description: 'id가 UUID가 아님(반복 예정 항목 id면 occurrences API 안내)',
+  })
   @ApiNotFoundResponse({ description: '없거나 다른 사용자의 내역' })
   remove(@CurrentUser('id') userId: string, @Param('id', ParseIdPipe) id: string): Promise<void> {
     return this.transactions.remove(userId, id);
