@@ -164,6 +164,11 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         category: 'FOOD',
         amount: 12000,
         memo: '점심',
+        // 반복 규칙 기능으로 추가된 필드. 직접 만든 내역은 항상 아래 값입니다.
+        isRecurring: false,
+        recurringRuleId: null,
+        recurringMonth: null,
+        isUpcoming: false,
       });
     });
 

@@ -25,15 +25,23 @@ export class SummaryController {
     summary: '월별 요약: 수입/지출 합계, 카테고리별·날짜별 합계',
     description:
       '사용자의 예산 시작일(cycleStartDay)로 정한 예산 월 기간(period: from ~ to, 양 끝 포함)을 집계합니다. ' +
-      '시작일 1이면 그 달 1일 ~ 말일, 25면 전달 25일 ~ 그 달 24일입니다.',
+      '시작일 1이면 그 달 1일 ~ 말일, 25면 전달 25일 ~ 그 달 24일입니다. ' +
+      '기간 안의 반복 규칙 예정 항목(아직 저장하지도 건너뛰지도 않은 발생분)도 합계에 들어갑니다. ' +
+      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 모든 합계에서 뺍니다.',
   })
   @ApiOkResponse({ type: MonthlySummaryResponseDto })
-  @ApiBadRequestResponse({ description: 'month가 없거나 YYYY-MM 형식이 아님' })
+  @ApiBadRequestResponse({
+    description:
+      'month가 없거나 YYYY-MM 형식이 아님, includeUpcoming이 true/false가 아님, today 형식 오류',
+  })
   @ApiUnauthorizedResponse({ description: 'access 토큰 없음/만료/위조' })
   monthly(
     @CurrentUser('id') userId: string,
     @Query() query: MonthlySummaryQueryDto,
   ): Promise<MonthlySummaryResponseDto> {
-    return this.summary.monthly(userId, query.month);
+    return this.summary.monthly(userId, query.month, {
+      includeUpcoming: query.includeUpcoming,
+      today: query.today,
+    });
   }
 }

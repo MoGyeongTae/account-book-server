@@ -4,8 +4,15 @@ import {
   CATEGORY_TYPE_MISMATCH_MESSAGE,
   isCategoryOfType,
 } from '../categories/categories.constants';
-import { addOneYear, formatDateOnly, parseDateOnly, parseMonth } from '../common/date-only';
+import {
+  addOneYear,
+  formatDateOnly,
+  parseDateOnly,
+  parseMonth,
+  todayInSeoul,
+} from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
+import { loadProjectedOccurrences, ProjectedOccurrence } from '../recurring/recurring-projection';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import { TransactionResponseDto } from './dto/transaction-response.dto';
@@ -26,7 +33,12 @@ const LIST_ORDER: Prisma.TransactionOrderByWithRelationInput[] = [
   { id: 'desc' },
 ];
 
+/**
+ * 저장된 내역 → 응답. 반복 규칙에서 수정해서 저장한 발생분이면 isRecurring: true입니다.
+ * 규칙을 지우면 recurringRuleId가 null이 되어 일반 내역처럼 보입니다(recurringMonth도 null로 줍니다).
+ */
 export function toTransactionResponse(row: Transaction): TransactionResponseDto {
+  const isRecurring = row.recurringRuleId !== null;
   return {
     id: row.id,
     type: row.type,
@@ -34,7 +46,43 @@ export function toTransactionResponse(row: Transaction): TransactionResponseDto 
     category: row.category,
     amount: row.amount,
     memo: row.memo,
+    isRecurring,
+    recurringRuleId: row.recurringRuleId,
+    recurringMonth: isRecurring ? row.recurringMonth : null,
+    isUpcoming: false,
   };
+}
+
+/** 아직 저장되지 않은 반복 예정 항목 → 응답 */
+export function toVirtualTransactionResponse(item: ProjectedOccurrence): TransactionResponseDto {
+  return {
+    id: item.id,
+    type: item.type,
+    date: item.date,
+    category: item.category,
+    amount: item.amount,
+    memo: item.memo,
+    isRecurring: true,
+    recurringRuleId: item.ruleId,
+    recurringMonth: item.month,
+    isUpcoming: item.isUpcoming,
+  };
+}
+
+interface Sortable {
+  date: string;
+  createdAt: Date;
+  id: string;
+  response: TransactionResponseDto;
+}
+
+/** LIST_ORDER와 같은 순서(날짜, 생성 시각, id 내림차순). 예정 항목은 규칙 생성 시각을 씁니다. */
+function compareListOrder(a: Sortable, b: Sortable): number {
+  return (
+    b.date.localeCompare(a.date) ||
+    b.createdAt.getTime() - a.createdAt.getTime() ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  );
 }
 
 /** DTO 검증을 통과한 "YYYY-MM-DD"를 Date로 바꿉니다. */
@@ -92,13 +140,45 @@ function isRecordNotFound(error: unknown): boolean {
 export class TransactionsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * 저장된 내역과 반복 규칙의 예정 항목을 합쳐 돌려줍니다.
+   * includeUpcoming이 false면 날짜가 today 뒤인 예정 항목을 뺍니다.
+   */
   async list(userId: string, query: ListTransactionsQueryDto): Promise<TransactionResponseDto[]> {
     const { start, end } = resolveListRange(query);
-    const rows = await this.prisma.transaction.findMany({
-      where: { userId, date: { gte: start, lte: end } },
-      orderBy: LIST_ORDER,
-    });
-    return rows.map(toTransactionResponse);
+    const [rows, projected] = await Promise.all([
+      this.prisma.transaction.findMany({
+        where: { userId, date: { gte: start, lte: end } },
+        orderBy: LIST_ORDER,
+      }),
+      loadProjectedOccurrences(this.prisma, userId, {
+        from: formatDateOnly(start),
+        to: formatDateOnly(end),
+        today: query.today ?? todayInSeoul(),
+      }),
+    ]);
+
+    const includeUpcoming = query.includeUpcoming ?? true;
+    const virtual = projected.filter((item) => includeUpcoming || !item.isUpcoming);
+    if (virtual.length === 0) {
+      return rows.map(toTransactionResponse);
+    }
+
+    const items: Sortable[] = [
+      ...rows.map((row) => ({
+        date: formatDateOnly(row.date),
+        createdAt: row.createdAt,
+        id: row.id,
+        response: toTransactionResponse(row),
+      })),
+      ...virtual.map((item) => ({
+        date: item.date,
+        createdAt: item.createdAt,
+        id: item.id,
+        response: toVirtualTransactionResponse(item),
+      })),
+    ];
+    return items.sort(compareListOrder).map((item) => item.response);
   }
 
   async create(userId: string, dto: CreateTransactionDto): Promise<TransactionResponseDto> {
@@ -152,8 +232,32 @@ export class TransactionsService {
     }
   }
 
-  /** 다른 사람의 내역이나 없는 id는 구분하지 않고 404입니다. */
+  /**
+   * 다른 사람의 내역이나 없는 id는 구분하지 않고 404입니다.
+   * 반복 규칙의 발생분을 수정해서 저장한 내역이면, 지운 뒤 예정 항목으로 다시 나타나지 않도록 그 달을 건너뛴 것으로 기록합니다.
+   */
   async remove(userId: string, id: string): Promise<void> {
+    const existing = await this.prisma.transaction.findFirst({
+      where: { id, userId },
+      select: { recurringRuleId: true, recurringMonth: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(MESSAGES.notFound);
+    }
+
+    const { recurringRuleId: ruleId, recurringMonth: month } = existing;
+    if (ruleId !== null && month !== null) {
+      await this.prisma.$transaction([
+        this.prisma.recurringSkip.upsert({
+          where: { ruleId_month: { ruleId, month } },
+          create: { userId, ruleId, month },
+          update: {},
+        }),
+        this.prisma.transaction.deleteMany({ where: { id, userId } }),
+      ]);
+      return;
+    }
+
     const { count } = await this.prisma.transaction.deleteMany({ where: { id, userId } });
     if (count === 0) {
       throw new NotFoundException(MESSAGES.notFound);

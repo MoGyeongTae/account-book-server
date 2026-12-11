@@ -99,3 +99,55 @@ export function resolveBudgetPeriod(month: string, startDay: number): BudgetPeri
   to.setUTCDate(startDay - 1);
   return { from: formatDateOnly(from), to: formatDateOnly(to) };
 }
+
+/** 서비스 기준 시간대(KST, UTC+9). 일광 절약 시간이 없어 고정 오프셋으로 계산합니다. */
+const SEOUL_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/** now 시각의 한국 날짜 "YYYY-MM-DD" */
+export function todayInSeoul(now: Date = new Date()): string {
+  return formatDateOnly(new Date(now.getTime() + SEOUL_OFFSET_MS));
+}
+
+/** now 시각의 한국 월 "YYYY-MM" */
+export function currentMonthInSeoul(now: Date = new Date()): string {
+  return todayInSeoul(now).slice(0, 7);
+}
+
+/** "YYYY-MM-DD"가 속한 월 "YYYY-MM" (형식은 호출 전에 검증하세요) */
+export function monthOfDate(date: string): string {
+  return date.slice(0, 7);
+}
+
+/**
+ * "YYYY-MM"의 day일 "YYYY-MM-DD". day가 그 달 말일보다 크면 말일로 당깁니다
+ * (31 → 4월 30일, 2월 28일 또는 29일). month 형식이 틀리면 RangeError를 던집니다.
+ */
+export function clampDayOfMonth(month: string, day: number): string {
+  const range = parseMonth(month);
+  if (!range) {
+    throw new RangeError(`month는 YYYY-MM이어야 합니다: ${month}`);
+  }
+  const lastDay = range.end.getUTCDate();
+  const date = new Date(range.start);
+  date.setUTCDate(Math.min(Math.max(day, 1), lastDay));
+  return formatDateOnly(date);
+}
+
+/**
+ * from ~ to 월 목록 (양 끝 포함, 오름차순). from > to면 빈 배열입니다.
+ * 형식이 틀리면 RangeError를 던집니다.
+ */
+export function monthsBetween(from: string, to: string): string[] {
+  const start = parseMonth(from);
+  const end = parseMonth(to);
+  if (!start || !end) {
+    throw new RangeError(`month는 YYYY-MM이어야 합니다: ${from}, ${to}`);
+  }
+  const months: string[] = [];
+  const cursor = new Date(start.start);
+  while (cursor <= end.start) {
+    months.push(formatDateOnly(cursor).slice(0, 7));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  return months;
+}
