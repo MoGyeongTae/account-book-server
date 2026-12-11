@@ -28,8 +28,9 @@ src/
 │   └── strategies/      # passport-jwt 전략
 ├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
-└── summary/             # GET /api/summary/monthly: 월별 요약
-prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken, Transaction
+├── summary/             # GET /api/summary/monthly: 월별 요약
+└── budgets/             # /api/budgets: 월 예산 (이월)
+prisma/schema.prisma     # datasource(url, directUrl), User, RefreshToken, Transaction, MonthlyBudget
 prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
@@ -70,8 +71,8 @@ npm run prisma:deploy    # prisma migrate deploy (DIRECT_URL로 연결)
 ```
 
 - `migrate deploy`는 아직 적용하지 않은 마이그레이션만 순서대로 적용합니다. 데이터를 지우거나 새 마이그레이션을 만들지 않으므로 Supabase(개발·운영 모두)에는 이 명령을 씁니다.
-- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions` 테이블과 `_prisma_migrations` 테이블이 보입니다.
-- 세 테이블은 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
+- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions`, `monthly_budgets` 테이블과 `_prisma_migrations` 테이블이 보입니다.
+- 네 테이블 모두 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
 - 연결 오류가 나면 `DIRECT_URL`을 확인하세요(위의 IPv4 안내 참고).
 
 `prisma/schema.prisma`를 고쳐 **새 마이그레이션을 만들 때**만 `npm run prisma:migrate`(`prisma migrate dev`)를 씁니다. 이 명령은 DB를 초기화할 수 있으니 버리는 개발용 DB에서만 실행하세요.
@@ -138,7 +139,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역은 사용자와 함께 지워집니다). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역과 예산은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -294,3 +295,30 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `byDate`: 날짜 오름차순.
 
 카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
+
+## 월 예산
+
+모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 로그인한 사용자 본인의 예산만 다룹니다.
+
+| 메서드 | 경로                         | 성공                    | 실패                                                    |
+| ------ | ---------------------------- | ----------------------- | ------------------------------------------------------- |
+| GET    | `/api/budgets?month=YYYY-MM` | 200 `Budget`            | 400 month가 없거나 형식 오류                            |
+| PUT    | `/api/budgets/:month`        | 200 `Budget`            | 400 month 형식 오류, amount가 정수/null이 아님, 범위 밖 |
+| DELETE | `/api/budgets/:month`        | 204 (기록이 없어도 204) | 400 month 형식 오류                                     |
+
+```json
+{ "month": "2027-02", "amount": 500000, "isInherited": true, "sourceMonth": "2026-12" }
+```
+
+- 예산은 **이월**됩니다. 어떤 달에 예산을 정하면, 따로 정한 달이 나오기 전까지 이후 모든 달에 같은 예산이 적용됩니다.
+- `GET`은 요청한 달 이하에서 가장 최근 기록을 찾습니다.
+  - 기록이 없거나 그 기록이 해제(`amount: null`)면 `{ month, amount: null, isInherited: false, sourceMonth: null }`
+  - 그 달 기록이면 `{ month, amount, isInherited: false, sourceMonth: month }`
+  - 이전 달 기록이면 `{ month, amount, isInherited: true, sourceMonth: <그 기록의 달> }`
+- `PUT` 본문은 `{ "amount": number | null }` 하나만 받습니다(`amount`는 필수).
+  - 원 단위 정수, 1 ~ 1,000,000,000 (DB CHECK 제약도 같습니다). 숫자 문자열(`"1000"`)과 소수는 받지 않습니다.
+  - `null`이면 그 달부터 예산을 해제합니다. 이후 달도 새로 정하기 전까지 예산이 없습니다.
+  - 같은 달을 다시 보내면 값을 바꿉니다(upsert). 응답은 `{ month, amount, isInherited: false, sourceMonth }`이고 `sourceMonth`는 `amount`가 null이면 null, 아니면 그 달입니다.
+- `DELETE`는 그 달에 따로 정한 예산(또는 해제) 기록을 지웁니다. 그 달은 다시 이전 달 예산을 이어받습니다. 기록이 없어도 204입니다.
+- 예: 2026-12에 50만 원 → 2027-03에 70만 원 → 2027-06에 null이면, 2027-01~02는 50만 원(이월), 2027-03~05는 70만 원, 2027-06부터는 예산 없음. 2027-03을 DELETE하면 2027-03~05도 50만 원을 이어받습니다.
+- DB에는 `monthly_budgets`(사용자·월마다 한 행, `(user_id, month)` 유일)로 저장합니다.

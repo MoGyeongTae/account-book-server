@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
+import { BudgetsModule } from './budgets/budgets.module';
 import { CategoriesModule } from './categories/categories.module';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
@@ -23,6 +24,7 @@ import { UsersModule } from './users/users.module';
     CategoriesModule,
     TransactionsModule,
     SummaryModule,
+    BudgetsModule,
   ],
 })
 export class AppModule {}
