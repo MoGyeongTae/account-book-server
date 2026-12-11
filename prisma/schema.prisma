@@ -19,8 +19,9 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  refreshTokens RefreshToken[]
-  transactions  Transaction[]
+  refreshTokens  RefreshToken[]
+  transactions   Transaction[]
+  monthlyBudgets MonthlyBudget[]
 
   @@map("users")
 }
@@ -86,4 +87,21 @@ model Transaction {
 
   @@index([userId, date])
   @@map("transactions")
+}
+
+/// 월 예산. 기록이 없는 달은 그 이전 가장 최근 기록을 이어받습니다(이월).
+model MonthlyBudget {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// "YYYY-MM"
+  month     String   @db.VarChar(7)
+  /// 원 단위 양의 정수 (1 ~ 1,000,000,000). null이면 그 달부터 예산을 해제한 것입니다.
+  amount    Int?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@map("monthly_budgets")
 }
