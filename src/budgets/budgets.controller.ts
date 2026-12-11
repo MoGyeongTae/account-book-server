@@ -29,6 +29,8 @@ import { BUDGET_MESSAGES } from './budgets.constants';
 import { BudgetsService } from './budgets.service';
 import { BudgetQueryDto } from './dto/budget-query.dto';
 import { BudgetResponseDto } from './dto/budget-response.dto';
+import { BudgetSettingsResponseDto, UpdateBudgetSettingsDto } from './dto/budget-settings.dto';
+import { BudgetWithPeriodResponseDto } from './dto/budget-with-period-response.dto';
 import { SetBudgetDto } from './dto/set-budget.dto';
 
 /** 경로의 :month가 "YYYY-MM"인지 검사합니다. */
@@ -55,15 +57,40 @@ export class BudgetsController {
   @ApiOperation({
     summary: '그 달에 적용되는 월 예산',
     description:
-      '그 달 기록이 없으면 이전 달 중 가장 최근 예산을 이어받습니다(isInherited: true). 가장 최근 기록이 해제(null)면 amount는 null입니다.',
+      '그 달 기록이 없으면 이전 달 중 가장 최근 예산을 이어받습니다(isInherited: true). 가장 최근 기록이 해제(null)면 amount는 null입니다. ' +
+      'cycleStartDay와 그 달의 예산 기간(period: from ~ to, 양 끝 포함)도 함께 돌려줍니다.',
   })
-  @ApiOkResponse({ type: BudgetResponseDto })
+  @ApiOkResponse({ type: BudgetWithPeriodResponseDto })
   @ApiBadRequestResponse({ description: 'month가 없거나 YYYY-MM 형식이 아님' })
   get(
     @CurrentUser('id') userId: string,
     @Query() query: BudgetQueryDto,
-  ): Promise<BudgetResponseDto> {
+  ): Promise<BudgetWithPeriodResponseDto> {
     return this.budgets.get(userId, query.month);
+  }
+
+  // 'settings' 경로는 ':month' 경로보다 먼저 선언해야 PUT /budgets/settings가 :month로 잡히지 않습니다.
+  @Get('settings')
+  @ApiOperation({ summary: '예산 시작일 조회', description: '설정한 적이 없으면 1입니다.' })
+  @ApiOkResponse({ type: BudgetSettingsResponseDto })
+  getSettings(@CurrentUser('id') userId: string): Promise<BudgetSettingsResponseDto> {
+    return this.budgets.getSettings(userId);
+  }
+
+  @Put('settings')
+  @ApiOperation({
+    summary: '예산 시작일 변경',
+    description:
+      '예산 월이 시작하는 날(1 ~ 28)을 정합니다. 25면 2026-12 예산 월은 2026-11-25 ~ 2026-12-24입니다. ' +
+      '예산 조회(GET /api/budgets)와 월별 요약(GET /api/summary/monthly)이 같은 기간을 씁니다.',
+  })
+  @ApiOkResponse({ type: BudgetSettingsResponseDto })
+  @ApiBadRequestResponse({ description: 'cycleStartDay가 없거나 1 ~ 28 정수가 아님' })
+  updateSettings(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateBudgetSettingsDto,
+  ): Promise<BudgetSettingsResponseDto> {
+    return this.budgets.updateSettings(userId, dto.cycleStartDay);
   }
 
   @Put(':month')

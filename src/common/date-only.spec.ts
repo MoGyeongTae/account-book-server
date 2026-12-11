@@ -1,4 +1,10 @@
-import { addOneYear, formatDateOnly, parseDateOnly, parseMonth } from './date-only';
+import {
+  addOneYear,
+  formatDateOnly,
+  parseDateOnly,
+  parseMonth,
+  resolveBudgetPeriod,
+} from './date-only';
 
 describe('parseDateOnly / formatDateOnly', () => {
   it.each(['2026-01-01', '2026-12-31', '2024-02-29', '0001-01-01', '0099-06-15', '9999-12-31'])(
@@ -62,5 +68,63 @@ describe('addOneYear', () => {
     ['2024-02-29', '2025-03-01'],
   ])('%s → %s', (input, expected) => {
     expect(formatDateOnly(addOneYear(parseDateOnly(input)!))).toBe(expected);
+  });
+});
+
+describe('resolveBudgetPeriod', () => {
+  it.each([
+    // 시작일 1: 그 달 1일 ~ 말일
+    ['2026-12', 1, '2026-12-01', '2026-12-31'],
+    ['2026-01', 1, '2026-01-01', '2026-01-31'],
+    ['2026-04', 1, '2026-04-01', '2026-04-30'],
+    ['2026-02', 1, '2026-02-01', '2026-02-28'],
+    ['2028-02', 1, '2028-02-01', '2028-02-29'],
+    // 시작일 25: 전달 25일 ~ 그 달 24일
+    ['2026-12', 25, '2026-11-25', '2026-12-24'],
+    ['2026-01', 25, '2025-12-25', '2026-01-24'],
+    ['2026-03', 25, '2026-02-25', '2026-03-24'],
+    // 시작일 2: 전달 2일 ~ 그 달 1일
+    ['2026-12', 2, '2026-11-02', '2026-12-01'],
+    ['2026-01', 2, '2025-12-02', '2026-01-01'],
+    ['2026-03', 2, '2026-02-02', '2026-03-01'],
+    // 시작일 28: 전달 28일 ~ 그 달 27일 (윤년/평년 3월)
+    ['2026-12', 28, '2026-11-28', '2026-12-27'],
+    ['2026-01', 28, '2025-12-28', '2026-01-27'],
+    ['2028-03', 28, '2028-02-28', '2028-03-27'],
+    ['2027-03', 28, '2027-02-28', '2027-03-27'],
+    ['2028-02', 28, '2028-01-28', '2028-02-27'],
+  ])('%s, 시작일 %i → %s ~ %s', (month, startDay, from, to) => {
+    expect(resolveBudgetPeriod(month, startDay)).toEqual({ from, to });
+  });
+
+  it('시작일 1은 parseMonth와 같은 범위다', () => {
+    const range = parseMonth('2024-02')!;
+    expect(resolveBudgetPeriod('2024-02', 1)).toEqual({
+      from: formatDateOnly(range.start),
+      to: formatDateOnly(range.end),
+    });
+  });
+
+  it('2 ~ 28이면 연속한 두 예산 월이 빈틈과 겹침 없이 이어진다', () => {
+    for (let startDay = 2; startDay <= 28; startDay++) {
+      for (const [prev, next] of [
+        ['2027-12', '2028-01'],
+        ['2028-01', '2028-02'],
+        ['2028-02', '2028-03'],
+        ['2027-02', '2027-03'],
+      ]) {
+        const prevTo = parseDateOnly(resolveBudgetPeriod(prev, startDay).to)!;
+        const nextFrom = parseDateOnly(resolveBudgetPeriod(next, startDay).from)!;
+        expect(nextFrom.getTime() - prevTo.getTime()).toBe(24 * 60 * 60 * 1000);
+      }
+    }
+  });
+
+  it.each([0, 29, 31, -1, 1.5, NaN])('시작일 %p는 RangeError', (startDay) => {
+    expect(() => resolveBudgetPeriod('2026-12', startDay)).toThrow(RangeError);
+  });
+
+  it.each(['2026-13', '2026-1', '2026-12-01', ''])('month %p는 RangeError', (month) => {
+    expect(() => resolveBudgetPeriod(month, 1)).toThrow(RangeError);
   });
 });

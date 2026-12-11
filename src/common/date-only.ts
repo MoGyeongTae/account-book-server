@@ -56,3 +56,46 @@ export function addOneYear(date: Date): Date {
   next.setUTCFullYear(next.getUTCFullYear() + 1);
   return next;
 }
+
+/** 예산 월이 시작하는 날의 범위. DB CHECK 제약(users_budget_cycle_start_day_range)과 같아야 합니다. */
+export const BUDGET_CYCLE_START_DAY_MIN = 1;
+export const BUDGET_CYCLE_START_DAY_MAX = 28;
+export const BUDGET_CYCLE_START_DAY_DEFAULT = 1;
+
+export interface BudgetPeriod {
+  /** 기간 첫날 "YYYY-MM-DD" (포함) */
+  from: string;
+  /** 기간 마지막 날 "YYYY-MM-DD" (포함) */
+  to: string;
+}
+
+/**
+ * 예산 월 "YYYY-MM"이 실제로 덮는 날짜 범위(양 끝 포함).
+ * - startDay 1: 그 달 1일 ~ 말일 (2026-12 → 2026-12-01 ~ 2026-12-31)
+ * - startDay 2 ~ 28: 전달 startDay일 ~ 그 달 (startDay - 1)일 (2026-12, 25 → 2026-11-25 ~ 2026-12-24)
+ * 28일까지만 받으므로 어느 달에도 없는 날이 생기지 않습니다.
+ * month 형식이 틀리거나 startDay가 1 ~ 28 정수가 아니면 RangeError를 던집니다(호출 전에 검증하세요).
+ */
+export function resolveBudgetPeriod(month: string, startDay: number): BudgetPeriod {
+  const range = parseMonth(month);
+  if (!range) {
+    throw new RangeError(`month는 YYYY-MM이어야 합니다: ${month}`);
+  }
+  if (
+    !Number.isInteger(startDay) ||
+    startDay < BUDGET_CYCLE_START_DAY_MIN ||
+    startDay > BUDGET_CYCLE_START_DAY_MAX
+  ) {
+    throw new RangeError(`startDay는 1 ~ 28 정수여야 합니다: ${startDay}`);
+  }
+
+  if (startDay === 1) {
+    return { from: formatDateOnly(range.start), to: formatDateOnly(range.end) };
+  }
+
+  const from = new Date(range.start);
+  from.setUTCMonth(from.getUTCMonth() - 1, startDay);
+  const to = new Date(range.start);
+  to.setUTCDate(startDay - 1);
+  return { from: formatDateOnly(from), to: formatDateOnly(to) };
+}
