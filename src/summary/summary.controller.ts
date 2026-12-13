@@ -11,6 +11,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { MonthlySummaryQueryDto } from './dto/monthly-summary-query.dto';
 import { MonthlySummaryResponseDto } from './dto/monthly-summary-response.dto';
+import { TrendSummaryQueryDto } from './dto/trend-summary-query.dto';
+import { TrendSummaryResponseDto } from './dto/trend-summary-response.dto';
 import { SummaryService } from './summary.service';
 
 @ApiTags('summary')
@@ -42,6 +44,36 @@ export class SummaryController {
     @Query() query: MonthlySummaryQueryDto,
   ): Promise<MonthlySummaryResponseDto> {
     return this.summary.monthly(userId, query.month, {
+      includeUpcoming: query.includeUpcoming,
+      includeRecurringExpense: query.includeRecurringExpense,
+      includeRecurringIncome: query.includeRecurringIncome,
+      today: query.today,
+    });
+  }
+
+  @Get('trend')
+  @ApiOperation({
+    summary: '월별 추이: month로 끝나는 최근 months개 예산 월의 합계와 통계',
+    description:
+      'month(마지막 예산 월)로 끝나는 months개(기본 6, 2 ~ 12) 예산 월을 오래된 달부터 돌려줍니다. ' +
+      '예: month=2026-02, months=6 → 2025-09 ~ 2026-02. ' +
+      '각 달의 period, incomeTotal, expenseTotal, balance, byCategory는 같은 쿼리의 GET /api/summary/monthly?month=그 달과 같습니다 ' +
+      '(예산 시작일 기간, 반복 예정 항목, includeUpcoming, includeRecurringExpense, includeRecurringIncome, today 모두 같은 규칙). ' +
+      'budgetAmount는 GET /api/budgets와 같은 이월 규칙으로 정한 그 달 예산이고, 해제했거나 기록이 없으면 null입니다. ' +
+      'stats.averageExpense는 모든 달 expenseTotal의 평균(반올림), maxExpenseMonth/minExpenseMonth는 지출이 0보다 큰 달 중 최대/최소(같으면 최근 달, 없으면 null), ' +
+      'budgetTrackedMonths는 예산이 있는 달 수, budgetAchievedMonths는 그중 expenseTotal <= budgetAmount인 달 수입니다.',
+  })
+  @ApiOkResponse({ type: TrendSummaryResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'month가 없거나 YYYY-MM 형식이 아님, months가 2 ~ 12 정수가 아님, includeUpcoming/includeRecurringExpense/includeRecurringIncome이 true/false가 아님, today 형식 오류',
+  })
+  @ApiUnauthorizedResponse({ description: 'access 토큰 없음/만료/위조' })
+  trend(
+    @CurrentUser('id') userId: string,
+    @Query() query: TrendSummaryQueryDto,
+  ): Promise<TrendSummaryResponseDto> {
+    return this.summary.trend(userId, query.month, query.months, {
       includeUpcoming: query.includeUpcoming,
       includeRecurringExpense: query.includeRecurringExpense,
       includeRecurringIncome: query.includeRecurringIncome,
