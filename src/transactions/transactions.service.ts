@@ -12,6 +12,10 @@ import {
   todayInSeoul,
 } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  filterProjectedOccurrences,
+  storedRecurringExclusion,
+} from '../recurring/recurring-filter';
 import { loadProjectedOccurrences, ProjectedOccurrence } from '../recurring/recurring-projection';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
@@ -143,12 +147,13 @@ export class TransactionsService {
   /**
    * 저장된 내역과 반복 규칙의 예정 항목을 합쳐 돌려줍니다.
    * includeUpcoming이 false면 날짜가 today 뒤인 예정 항목을 뺍니다.
+   * includeRecurringExpense/includeRecurringIncome이 false면 그 유형의 반복 항목(예정 항목과 수정해서 저장한 발생분)을 날짜와 관계없이 뺍니다.
    */
   async list(userId: string, query: ListTransactionsQueryDto): Promise<TransactionResponseDto[]> {
     const { start, end } = resolveListRange(query);
     const [rows, projected] = await Promise.all([
       this.prisma.transaction.findMany({
-        where: { userId, date: { gte: start, lte: end } },
+        where: { userId, date: { gte: start, lte: end }, ...storedRecurringExclusion(query) },
         orderBy: LIST_ORDER,
       }),
       loadProjectedOccurrences(this.prisma, userId, {
@@ -158,8 +163,7 @@ export class TransactionsService {
       }),
     ]);
 
-    const includeUpcoming = query.includeUpcoming ?? true;
-    const virtual = projected.filter((item) => includeUpcoming || !item.isUpcoming);
+    const virtual = filterProjectedOccurrences(projected, query);
     if (virtual.length === 0) {
       return rows.map(toTransactionResponse);
     }

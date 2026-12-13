@@ -10,6 +10,11 @@ import {
   todayInSeoul,
 } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  filterProjectedOccurrences,
+  RecurringFilterOptions,
+  storedRecurringExclusion,
+} from '../recurring/recurring-filter';
 import { loadProjectedOccurrences } from '../recurring/recurring-projection';
 import { MESSAGES } from '../transactions/transactions.constants';
 import {
@@ -18,9 +23,8 @@ import {
   MonthlySummaryResponseDto,
 } from './dto/monthly-summary-response.dto';
 
-export interface MonthlySummaryOptions {
-  /** false면 날짜가 today 뒤인 반복 예정 항목을 합계에서 뺍니다. 기본 true */
-  includeUpcoming?: boolean;
+/** includeUpcoming, includeRecurringExpense, includeRecurringIncome은 모두 기본 true이고 AND로 겹칩니다. */
+export interface MonthlySummaryOptions extends RecurringFilterOptions {
   /** isUpcoming 기준 날짜 "YYYY-MM-DD". 기본 KST 오늘 */
   today?: string;
 }
@@ -33,6 +37,7 @@ export class SummaryService {
    * 예산 월 합계를 DB에서 집계(GROUP BY)합니다.
    * 기간은 사용자의 예산 시작일로 정합니다(시작일 1이면 그 달 1일 ~ 말일, 25면 전달 25일 ~ 그 달 24일).
    * 아직 저장되지 않은 반복 규칙 발생분(예정 항목)도 더합니다. includeUpcoming이 false면 today 뒤의 예정 항목은 뺍니다.
+   * includeRecurringExpense/includeRecurringIncome이 false면 그 유형의 반복 항목(예정 항목과 수정해서 저장한 발생분)을 날짜와 관계없이 모든 합계에서 뺍니다.
    */
   async monthly(
     userId: string,
@@ -47,6 +52,7 @@ export class SummaryService {
     const where = {
       userId,
       date: { gte: parseDateOnly(period.from)!, lte: parseDateOnly(period.to)! },
+      ...storedRecurringExclusion(options),
     };
 
     const [categoryGroups, dateGroups, projected] = await Promise.all([
@@ -66,8 +72,7 @@ export class SummaryService {
       }),
     ]);
 
-    const includeUpcoming = options.includeUpcoming ?? true;
-    const virtual = projected.filter((item) => includeUpcoming || !item.isUpcoming);
+    const virtual = filterProjectedOccurrences(projected, options);
 
     const categories = new Map<string, CategoryTotalDto>();
     const addCategory = (

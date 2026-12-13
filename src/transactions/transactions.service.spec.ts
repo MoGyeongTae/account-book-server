@@ -212,6 +212,81 @@ describe('TransactionsService', () => {
     });
   });
 
+  describe('list와 반복 항목 필터', () => {
+    const where = {
+      userId: USER_ID,
+      date: { gte: new Date('2026-12-01T00:00:00Z'), lte: new Date('2026-12-31T00:00:00Z') },
+    };
+    const rule = (id: string, type: 'income' | 'expense', dayOfMonth: number) => ({
+      id,
+      userId: USER_ID,
+      type,
+      category: type === 'income' ? 'SALARY' : 'SUBSCRIPTION',
+      amount: 1000,
+      memo: '',
+      dayOfMonth,
+      startMonth: '2026-01',
+      endMonth: null,
+      isActive: true,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      updatedAt: new Date(),
+    });
+
+    beforeEach(() => {
+      recurringRule.findMany.mockResolvedValue([
+        rule('a0000000-0000-4000-8000-000000000001', 'income', 10),
+        rule('a0000000-0000-4000-8000-000000000002', 'expense', 5),
+        rule('a0000000-0000-4000-8000-000000000003', 'expense', 21),
+      ]);
+      transaction.findMany.mockResolvedValueOnce([makeRow()]).mockResolvedValueOnce([]);
+      (recurringSkip as unknown as { findMany: jest.Mock }).findMany = jest
+        .fn()
+        .mockResolvedValue([]);
+    });
+
+    it('includeRecurringExpense=false면 저장된 반복 지출을 조회 조건에서 빼고 예정 반복 지출도 날짜와 관계없이 뺀다', async () => {
+      const result = await service.list(USER_ID, {
+        month: '2026-12',
+        today: '2026-12-12',
+        includeRecurringExpense: false,
+      });
+      expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
+        where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['expense'] } } },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      });
+      expect(result.map((t) => [t.type, t.isRecurring])).toEqual([
+        ['expense', false],
+        ['income', true],
+      ]);
+    });
+
+    it('includeRecurringIncome=false면 반복 수입만 빼고, 둘 다 false면 일반 내역만 남는다', async () => {
+      const result = await service.list(USER_ID, {
+        month: '2026-12',
+        today: '2026-12-12',
+        includeRecurringIncome: false,
+      });
+      expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
+        where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['income'] } } },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      });
+      expect(result.map((t) => [t.date, t.type, t.isRecurring])).toEqual([
+        ['2026-12-21', 'expense', true],
+        ['2026-12-10', 'expense', false],
+        ['2026-12-05', 'expense', true],
+      ]);
+
+      transaction.findMany.mockReset().mockResolvedValueOnce([makeRow()]).mockResolvedValueOnce([]);
+      const both = await service.list(USER_ID, {
+        month: '2026-12',
+        today: '2026-12-12',
+        includeRecurringIncome: false,
+        includeRecurringExpense: false,
+      });
+      expect(both.map((t) => t.id)).toEqual([TX_ID]);
+    });
+  });
+
   describe('toTransactionResponse', () => {
     it('규칙이 지워져 recurringRuleId가 null이면 일반 내역으로 보인다', async () => {
       transaction.findMany.mockResolvedValue([makeRow({ recurringMonth: '2026-12' })]);
