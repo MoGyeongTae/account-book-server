@@ -1,4 +1,5 @@
 import {
+  addMonths,
   addOneYear,
   clampDayOfMonth,
   currentMonthInSeoul,
@@ -174,5 +175,24 @@ describe('todayInSeoul / currentMonthInSeoul', () => {
     expect(todayInSeoul(new Date('2026-12-31T14:59:59Z'))).toBe('2026-12-31');
     expect(todayInSeoul(new Date('2026-12-31T15:00:00Z'))).toBe('2027-01-01');
     expect(currentMonthInSeoul(new Date('2026-12-31T15:00:00Z'))).toBe('2027-01');
+  });
+});
+
+describe('addMonths', () => {
+  it.each([
+    ['2026-12', -5, '2026-07'],
+    ['2026-02', -5, '2025-09'],
+    ['2026-12', -11, '2026-01'],
+    ['2026-01', -1, '2025-12'],
+    ['2026-12', 1, '2027-01'],
+    ['2026-12', 0, '2026-12'],
+  ])('%s %i → %s', (month, delta, expected) => {
+    expect(addMonths(month, delta)).toBe(expected);
+  });
+
+  it('형식이 틀리거나 1년 1월보다 앞이면 null', () => {
+    expect(addMonths('2026-13', -1)).toBeNull();
+    expect(addMonths('0001-03', -2)).toBe('0001-01');
+    expect(addMonths('0001-03', -3)).toBeNull();
   });
 });

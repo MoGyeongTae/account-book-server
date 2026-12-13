@@ -28,7 +28,7 @@ src/
 │   └── strategies/      # passport-jwt 전략
 ├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
-├── summary/             # GET /api/summary/monthly: 월별 요약
+├── summary/             # GET /api/summary/monthly: 월별 요약, GET /api/summary/trend: 월별 추이
 ├── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
 └── recurring/           # /api/recurring: 반복 수입/지출 규칙, 예정 항목 계산(recurring-projection.ts)
 prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget, RecurringRule, RecurringSkip
@@ -246,6 +246,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 | PATCH  | `/api/transactions/:id`              | 200 `Transaction`         | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
 | DELETE | `/api/transactions/:id`              | 204                       | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
 | GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약          | 400 형식 오류                                         |
+| GET    | `/api/summary/trend?month=YYYY-MM`   | 200 월별 추이             | 400 형식 오류, months가 2 ~ 12 정수가 아님            |
 | GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
 
 `Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개가 붙습니다([반복 수입/지출](#반복-수입지출) 참고). 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`입니다.
@@ -275,7 +276,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
-- 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. `GET /api/transactions`와 `GET /api/summary/monthly`는 모두 아래 쿼리를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
+- 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. `GET /api/transactions`, `GET /api/summary/monthly`, `GET /api/summary/trend`는 모두 아래 쿼리를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
 
   | 쿼리                      | 값              | 기본     | `false`일 때                                                                                       |
   | ------------------------- | --------------- | -------- | -------------------------------------------------------------------------------------------------- |
@@ -311,6 +312,57 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `cycleStartDay`, `period`: 집계에 쓴 예산 시작일과 기간(양 끝 포함).
 
 카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
+
+### 월별 추이
+
+`GET /api/summary/trend?month=YYYY-MM`은 통계 화면(월별 비교, 최근 6개월 추이)용입니다. `month`(마지막 예산 월)로 끝나는 `months`개 예산 월을 오래된 달부터 돌려줍니다.
+
+| 쿼리                                                                            | 값               | 기본 | 설명                                                                 |
+| ------------------------------------------------------------------------------- | ---------------- | ---- | -------------------------------------------------------------------- |
+| `month`                                                                         | `YYYY-MM`        | 필수 | 마지막 예산 월                                                       |
+| `months`                                                                        | 정수 2 ~ 12      | `6`  | 볼 개월 수. 범위 밖이거나 정수가 아니면(`1`, `13`, `6.5`, `abc`) 400 |
+| `includeUpcoming`, `includeRecurringExpense`, `includeRecurringIncome`, `today` | 월별 요약과 같음 |      | 위 표와 같은 규칙과 400                                              |
+
+- `month=2026-12&months=6` → `2026-07` ~ `2026-12`, `month=2026-02&months=6` → `2025-09` ~ `2026-02`.
+- 각 달의 `period`, `incomeTotal`, `expenseTotal`, `balance`, `byCategory`는 같은 쿼리의 `GET /api/summary/monthly?month=그 달`과 **정확히 같습니다**(예산 시작일 기간, 반복 예정 항목, 수정·건너뛰기, 세 필터 모두 같은 코드). `byCategory` 모양과 순서도 같습니다. `byDate`는 없습니다.
+- `budgetAmount`: 그 달에 적용되는 예산. `GET /api/budgets`의 `amount`와 같은 이월 규칙이고, 기록이 없거나 해제(`null`)했으면 `null`입니다.
+- `stats`
+  - `averageExpense`: 모든 달 `expenseTotal`의 평균(반올림 정수, 지출 0인 달 포함)
+  - `maxExpenseMonth`, `minExpenseMonth`: 지출이 0보다 큰 달 중 최대/최소 `{ month, expenseTotal }`. 같으면 최근 달, 그런 달이 없으면 `null`
+  - `budgetTrackedMonths`: `budgetAmount`가 `null`이 아닌 달 수
+  - `budgetAchievedMonths`: 그중 `expenseTotal <= budgetAmount`인 달 수
+- 달마다 쿼리하지 않습니다. 첫 달 기간 시작 ~ 마지막 달 기간 끝을 내역 `GROUP BY` 한 번, 반복 규칙·저장된 발생분·건너뛰기 각 한 번, 예산 두 번으로 읽어 메모리에서 달별로 나눕니다(`months`와 관계없이 쿼리 수가 같습니다).
+
+```json
+{
+  "endMonth": "2026-12",
+  "months": 6,
+  "cycleStartDay": 1,
+  "items": [
+    {
+      "month": "2026-07",
+      "period": { "from": "2026-07-01", "to": "2026-07-31" },
+      "incomeTotal": 3000000,
+      "expenseTotal": 812000,
+      "balance": 2188000,
+      "budgetAmount": 800000,
+      "byCategory": [
+        { "type": "income", "category": "SALARY", "total": 3000000 },
+        { "type": "expense", "category": "FOOD", "total": 412000 }
+      ]
+    }
+  ],
+  "stats": {
+    "averageExpense": 640000,
+    "maxExpenseMonth": { "month": "2026-07", "expenseTotal": 812000 },
+    "minExpenseMonth": { "month": "2026-10", "expenseTotal": 420000 },
+    "budgetTrackedMonths": 6,
+    "budgetAchievedMonths": 4
+  }
+}
+```
+
+(`items`는 6개입니다. 예시는 첫 달만 보였습니다.)
 
 ## 반복 수입/지출
 

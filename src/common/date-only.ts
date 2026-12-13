@@ -151,3 +151,16 @@ export function monthsBetween(from: string, to: string): string[] {
   }
   return months;
 }
+
+/**
+ * "YYYY-MM"에서 delta개월 뒤(음수면 앞)의 월 "YYYY-MM".
+ * 형식이 틀리거나 결과가 1년 1월보다 앞이면 null입니다.
+ */
+export function addMonths(month: string, delta: number): string | null {
+  const range = parseMonth(month);
+  if (!range) return null;
+  const cursor = new Date(range.start);
+  cursor.setUTCMonth(cursor.getUTCMonth() + delta);
+  if (cursor.getUTCFullYear() < 1) return null;
+  return formatDateOnly(cursor).slice(0, 7);
+}

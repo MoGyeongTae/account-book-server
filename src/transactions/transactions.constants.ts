@@ -1,3 +1,5 @@
+import { TREND_MONTHS_MAX, TREND_MONTHS_MIN } from '../summary/summary.constants';
+
 /** 금액(원) 범위. DB CHECK 제약(transactions_amount_range)과 같아야 합니다. */
 export const AMOUNT_MIN = 1;
 export const AMOUNT_MAX = 1_000_000_000;
@@ -24,6 +26,7 @@ export const MESSAGES = {
   includeUpcoming: 'includeUpcoming은 true 또는 false여야 합니다.',
   includeRecurringExpense: 'includeRecurringExpense는 true 또는 false여야 합니다.',
   includeRecurringIncome: 'includeRecurringIncome은 true 또는 false여야 합니다.',
+  months: `months는 ${TREND_MONTHS_MIN} ~ ${TREND_MONTHS_MAX} 사이의 정수여야 합니다.`,
   today: 'today는 YYYY-MM-DD 형식의 올바른 날짜여야 합니다.',
   virtualId:
     '반복 규칙의 예정 항목(id가 recurring:으로 시작)은 여기서 수정하거나 삭제할 수 없습니다. ' +
