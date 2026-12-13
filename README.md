@@ -275,7 +275,14 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
-- 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. 두 API 모두 `includeUpcoming`(`true`|`false`, 기본 `true`)과 `today`(`YYYY-MM-DD`, 기본 KST 오늘)를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
+- 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. `GET /api/transactions`와 `GET /api/summary/monthly`는 모두 아래 쿼리를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
+
+  | 쿼리                      | 값              | 기본     | `false`일 때                                                                                       |
+  | ------------------------- | --------------- | -------- | -------------------------------------------------------------------------------------------------- |
+  | `includeUpcoming`         | `true`\|`false` | `true`   | 날짜가 `today` 뒤인 예정 항목(`isUpcoming: true`)을 뺍니다                                         |
+  | `includeRecurringExpense` | `true`\|`false` | `true`   | 반복 지출(`isRecurring: true`, `type: expense`)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 뺍니다 |
+  | `includeRecurringIncome`  | `true`\|`false` | `true`   | 반복 수입(`isRecurring: true`, `type: income`)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 뺍니다  |
+  | `today`                   | `YYYY-MM-DD`    | KST 오늘 | (`isUpcoming` 판단 기준 날짜)                                                                      |
 
 월별 요약은 DB에서 `GROUP BY`로 집계합니다. `byCategory`와 `byDate`에는 내역이 있는 항목만 들어갑니다. 집계 기간은 사용자의 **예산 시작일**로 정한 예산 월 기간(`period`)입니다([예산 시작일과 예산 기간](#예산-시작일과-예산-기간) 참고). 시작일이 기본값 1이면 그 달 1일 ~ 말일입니다.
 
@@ -357,6 +364,12 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 - `today`는 쿼리로 바꿀 수 있고(`today=2026-12-15`), 기본은 KST 오늘입니다. 오늘 날짜의 예정 항목은 `isUpcoming: false`입니다.
 - `includeUpcoming=false`면 `isUpcoming: true`인 항목을 목록에서 빼고, 요약의 `incomeTotal`, `expenseTotal`, `balance`, `byCategory`, `byDate`에서도 뺍니다. 기본(`true`)은 모두 포함합니다. `true`/`false` 외의 값은 400입니다.
+- 프론트의 "고정 지출 포함"/"고정 수입 포함" 토글은 `includeRecurringExpense`/`includeRecurringIncome`(기본 `true`)입니다. `false`면 그 유형의 반복 항목을 **날짜와 관계없이**(지난 날, 오늘, 예정 모두) 목록에서 빼고 요약의 모든 합계에서도 뺍니다. 예: today가 12-12일 때 `includeRecurringIncome=false`면 12-10 월급도 `incomeTotal`, `balance`, `byCategory`, `byDate`에서 빠집니다.
+  - 예정 항목과 **저장된 발생분**(PUT occurrences로 수정해서 저장한 내역, `isRecurring: true`) 모두에 적용됩니다.
+  - 규칙을 지워 일반 내역(`isRecurring: false`)이 된 발생분은 반복 항목이 아니므로 **빠지지 않습니다**. 판단 기준은 응답의 `isRecurring`과 같습니다.
+  - `includeRecurringExpense=false`는 수입에, `includeRecurringIncome=false`는 지출에 영향이 없습니다. 둘 다 `false`면 일반 내역만 남습니다.
+  - `includeUpcoming`, `includeRecurringExpense`, `includeRecurringIncome`은 AND로 겹칩니다(셋을 모두 통과한 항목만 남습니다). `true`/`false` 외의 값(`yes`, `1`, 빈 문자열 등)은 400입니다.
+  - 요약 기간은 이 필터와 관계없이 예산 시작일로 정한 `period`입니다.
 - 목록 정렬은 기존과 같이 날짜 내림차순, 같은 날짜는 생성 시각 내림차순입니다. 예정 항목은 규칙의 생성 시각을 쓰고, 마지막에 id로 순서를 고정합니다.
 - 예정 항목 id(`recurring:...`)로 `PATCH`/`DELETE /api/transactions/:id`를 부르면 400과 함께 occurrences API를 쓰라는 메시지를 돌려줍니다. 예정 항목은 아래의 PUT/DELETE occurrences로 수정하거나 건너뛰세요.
 - 규칙을 지우면 수정해서 저장한 발생분은 **일반 내역으로 남고**(`recurringRuleId`가 DB에서 `null`이 되며 응답은 `isRecurring: false`, `recurringMonth: null`), 예정 항목과 건너뛰기 기록은 사라집니다.

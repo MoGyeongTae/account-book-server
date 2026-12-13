@@ -177,6 +177,74 @@ describe('SummaryService', () => {
       });
     });
 
+    it('includeRecurringExpense=false면 저장된 반복 지출을 집계 조건에서 빼고 예정 반복 지출도 날짜와 관계없이 뺀다', async () => {
+      groupBy
+        .mockResolvedValueOnce([{ type: 'expense', category: 'FOOD', _sum: { amount: 1000 } }])
+        .mockResolvedValueOnce([
+          { date: day('2026-12-10'), type: 'expense', _sum: { amount: 1000 } },
+        ]);
+      const result = await service.monthly(USER_ID, '2026-12', {
+        today: '2026-12-15',
+        includeRecurringExpense: false,
+      });
+      const where = {
+        userId: USER_ID,
+        date: { gte: day('2026-11-25'), lte: day('2026-12-24') },
+        NOT: { recurringRuleId: { not: null }, type: { in: ['expense'] } },
+      };
+      expect(groupBy).toHaveBeenCalledWith({
+        by: ['type', 'category'],
+        where,
+        _sum: { amount: true },
+      });
+      expect(groupBy).toHaveBeenCalledWith({ by: ['date', 'type'], where, _sum: { amount: true } });
+      expect(result).toMatchObject({
+        incomeTotal: 1_200_000,
+        expenseTotal: 1000,
+        balance: 1_199_000,
+        byCategory: [
+          { type: 'income', category: 'SALARY', total: 1_200_000 },
+          { type: 'expense', category: 'FOOD', total: 1000 },
+        ],
+        byDate: [{ date: '2026-12-10', income: 1_200_000, expense: 1000 }],
+      });
+    });
+
+    it('includeRecurringIncome=false면 지난 날의 반복 수입도 빼고, 둘 다 false면 일반 내역만 남는다', async () => {
+      mockGroups();
+      const result = await service.monthly(USER_ID, '2026-12', {
+        today: '2026-12-15',
+        includeRecurringIncome: false,
+      });
+      expect(groupBy.mock.calls[0][0].where.NOT).toEqual({
+        recurringRuleId: { not: null },
+        type: { in: ['income'] },
+      });
+      expect(result).toMatchObject({
+        incomeTotal: 0,
+        expenseTotal: 44000,
+        balance: -44000,
+        byCategory: [{ type: 'expense', category: 'SUBSCRIPTION', total: 44000 }],
+        byDate: [
+          { date: '2026-12-10', income: 0, expense: 1000 },
+          { date: '2026-12-21', income: 0, expense: 43000 },
+        ],
+      });
+
+      mockGroups();
+      const both = await service.monthly(USER_ID, '2026-12', {
+        today: '2026-12-15',
+        includeRecurringIncome: false,
+        includeRecurringExpense: false,
+      });
+      expect(both).toMatchObject({
+        incomeTotal: 0,
+        expenseTotal: 1000,
+        balance: -1000,
+        byDate: [{ date: '2026-12-10', income: 0, expense: 1000 }],
+      });
+    });
+
     it('includeUpcoming=false면 today 뒤의 예정 항목을 모든 합계에서 뺀다', async () => {
       mockGroups();
       const result = await service.monthly(USER_ID, '2026-12', {

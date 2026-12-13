@@ -27,12 +27,14 @@ export class SummaryController {
       '사용자의 예산 시작일(cycleStartDay)로 정한 예산 월 기간(period: from ~ to, 양 끝 포함)을 집계합니다. ' +
       '시작일 1이면 그 달 1일 ~ 말일, 25면 전달 25일 ~ 그 달 24일입니다. ' +
       '기간 안의 반복 규칙 예정 항목(아직 저장하지도 건너뛰지도 않은 발생분)도 합계에 들어갑니다. ' +
-      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 모든 합계에서 뺍니다.',
+      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 모든 합계에서 뺍니다. ' +
+      'includeRecurringExpense=false면 반복 지출을, includeRecurringIncome=false면 반복 수입을 날짜(지난 날, 오늘, 예정)와 관계없이 모든 합계에서 뺍니다. ' +
+      '수정해서 저장한 발생분도 빠지고, 규칙이 지워져 일반 내역(isRecurring: false)이 된 발생분은 남습니다. 세 조건은 AND로 겹칩니다.',
   })
   @ApiOkResponse({ type: MonthlySummaryResponseDto })
   @ApiBadRequestResponse({
     description:
-      'month가 없거나 YYYY-MM 형식이 아님, includeUpcoming이 true/false가 아님, today 형식 오류',
+      'month가 없거나 YYYY-MM 형식이 아님, includeUpcoming/includeRecurringExpense/includeRecurringIncome이 true/false가 아님, today 형식 오류',
   })
   @ApiUnauthorizedResponse({ description: 'access 토큰 없음/만료/위조' })
   monthly(
@@ -41,6 +43,8 @@ export class SummaryController {
   ): Promise<MonthlySummaryResponseDto> {
     return this.summary.monthly(userId, query.month, {
       includeUpcoming: query.includeUpcoming,
+      includeRecurringExpense: query.includeRecurringExpense,
+      includeRecurringIncome: query.includeRecurringIncome,
       today: query.today,
     });
   }

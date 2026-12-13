@@ -44,6 +44,30 @@ export class ListTransactionsQueryDto {
 
   @ApiProperty({
     required: false,
+    type: Boolean,
+    default: true,
+    description:
+      'false면 반복 지출(isRecurring: true, type expense)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 빼고 돌려줍니다. 수정해서 저장한 발생분도 빠집니다',
+  })
+  @IsOptional()
+  @Transform(toBooleanQuery)
+  @IsBoolean({ message: MESSAGES.includeRecurringExpense })
+  includeRecurringExpense?: boolean;
+
+  @ApiProperty({
+    required: false,
+    type: Boolean,
+    default: true,
+    description:
+      'false면 반복 수입(isRecurring: true, type income)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 빼고 돌려줍니다. 수정해서 저장한 발생분도 빠집니다',
+  })
+  @IsOptional()
+  @Transform(toBooleanQuery)
+  @IsBoolean({ message: MESSAGES.includeRecurringIncome })
+  includeRecurringIncome?: boolean;
+
+  @ApiProperty({
+    required: false,
     example: '2026-12-11',
     description: 'isUpcoming 판단 기준 날짜 YYYY-MM-DD. 기본값은 한국 시간(KST) 오늘',
   })

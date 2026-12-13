@@ -69,11 +69,14 @@ export class TransactionsController {
     description:
       'month(YYYY-MM) 또는 from과 to(YYYY-MM-DD, 양 끝 포함, 최대 1년) 중 하나로 조회합니다. 날짜 내림차순, 같은 날짜는 최근에 만든 순서입니다. ' +
       '활성 반복 규칙의 발생분 중 아직 저장(수정)하지도 건너뛰지도 않은 것은 예정 항목(id "recurring:<ruleId>:<YYYY-MM>")으로 함께 들어갑니다. ' +
-      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 뺍니다.',
+      'includeUpcoming=false면 날짜가 today(기본 KST 오늘) 뒤인 예정 항목을 뺍니다. ' +
+      'includeRecurringExpense=false면 반복 지출을, includeRecurringIncome=false면 반복 수입을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 뺍니다. ' +
+      '수정해서 저장한 발생분도 빠지고, 규칙이 지워져 일반 내역(isRecurring: false)이 된 발생분은 남습니다. 세 조건은 AND로 겹칩니다.',
   })
   @ApiOkResponse({ type: [TransactionResponseDto] })
   @ApiBadRequestResponse({
-    description: '날짜 형식 오류, from > to, 1년 초과, month와 from/to 동시 사용 등',
+    description:
+      '날짜 형식 오류, from > to, 1년 초과, month와 from/to 동시 사용, include* 값이 true/false가 아님 등',
   })
   list(
     @CurrentUser('id') userId: string,
