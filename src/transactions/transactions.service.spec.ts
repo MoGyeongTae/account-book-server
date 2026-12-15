@@ -1,21 +1,36 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { Prisma, Transaction } from '@prisma/client';
-import { CATEGORY_TYPE_MISMATCH_MESSAGE } from '../categories/categories.constants';
+import { Prisma } from '@prisma/client';
+import {
+  CATEGORY_MESSAGES,
+  CATEGORY_TYPE_MISMATCH_MESSAGE,
+} from '../categories/categories.constants';
+import {
+  CATEGORY_FIXTURES,
+  findFirstCategoryMock,
+  withCategory,
+} from '../categories/category.fixtures';
 import { formatDateOnly } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
 import { MESSAGES } from './transactions.constants';
-import { resolveListRange, TransactionsService } from './transactions.service';
+import {
+  resolveListRange,
+  TRANSACTION_INCLUDE,
+  TransactionRow,
+  TransactionsService,
+} from './transactions.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const TX_ID = '22222222-2222-4222-8222-222222222222';
 
-function makeRow(overrides: Partial<Transaction> = {}): Transaction {
+const { FOOD, SALARY, SHOPPING } = CATEGORY_FIXTURES;
+
+function makeRow(overrides: Partial<TransactionRow> = {}): TransactionRow {
   return {
     id: TX_ID,
     userId: USER_ID,
     type: 'expense',
     date: new Date('2026-12-10T00:00:00Z'),
-    category: 'FOOD',
+    ...withCategory('FOOD'),
     amount: 12000,
     memo: '점심',
     createdAt: new Date(),
@@ -87,6 +102,7 @@ describe('TransactionsService', () => {
   };
   let recurringRule: { findMany: jest.Mock };
   let recurringSkip: { upsert: jest.Mock };
+  let category: { findFirst: jest.Mock };
   let $transaction: jest.Mock;
 
   beforeEach(() => {
@@ -100,11 +116,13 @@ describe('TransactionsService', () => {
     // 반복 규칙이 없으면 예정 항목 없이 기존과 같습니다.
     recurringRule = { findMany: jest.fn().mockResolvedValue([]) };
     recurringSkip = { upsert: jest.fn() };
+    category = { findFirst: findFirstCategoryMock() };
     $transaction = jest.fn().mockResolvedValue([]);
     service = new TransactionsService({
       transaction,
       recurringRule,
       recurringSkip,
+      category,
       $transaction,
     } as unknown as PrismaService);
   });
@@ -123,7 +141,7 @@ describe('TransactionsService', () => {
             lte: new Date('2026-12-31T00:00:00Z'),
           },
         },
-        include: { installmentPlan: { select: { totalMonths: true } } },
+        include: TRANSACTION_INCLUDE,
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result).toEqual([
@@ -131,7 +149,7 @@ describe('TransactionsService', () => {
           id: TX_ID,
           type: 'expense',
           date: '2026-12-10',
-          category: 'FOOD',
+          ...withCategory('FOOD'),
           amount: 12000,
           memo: '점심',
           isRecurring: false,
@@ -154,7 +172,7 @@ describe('TransactionsService', () => {
       id: RULE_ID,
       userId: USER_ID,
       type: 'income',
-      category: 'SALARY',
+      ...withCategory('SALARY'),
       amount: 1_200_000,
       memo: '월급',
       dayOfMonth: 10,
@@ -198,7 +216,7 @@ describe('TransactionsService', () => {
         id: `recurring:${RULE_ID}:2026-12`,
         type: 'income',
         date: '2026-12-10',
-        category: 'SALARY',
+        ...withCategory('SALARY'),
         amount: 1_200_000,
         memo: '월급',
         isRecurring: true,
@@ -236,7 +254,7 @@ describe('TransactionsService', () => {
       id,
       userId: USER_ID,
       type,
-      category: type === 'income' ? 'SALARY' : 'SUBSCRIPTION',
+      ...withCategory(type === 'income' ? 'SALARY' : 'SUBSCRIPTION'),
       amount: 1000,
       memo: '',
       dayOfMonth,
@@ -267,7 +285,7 @@ describe('TransactionsService', () => {
       });
       expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
         where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['expense'] } } },
-        include: { installmentPlan: { select: { totalMonths: true } } },
+        include: TRANSACTION_INCLUDE,
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result.map((t) => [t.type, t.isRecurring])).toEqual([
@@ -284,7 +302,7 @@ describe('TransactionsService', () => {
       });
       expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
         where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['income'] } } },
-        include: { installmentPlan: { select: { totalMonths: true } } },
+        include: TRANSACTION_INCLUDE,
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result.map((t) => [t.date, t.type, t.isRecurring])).toEqual([
@@ -323,33 +341,49 @@ describe('TransactionsService', () => {
       await service.create(USER_ID, {
         type: 'expense',
         date: '2026-12-10',
-        category: 'FOOD',
+        categoryId: FOOD.id,
         amount: 12000,
         memo: '',
       });
 
+      expect(category.findFirst).toHaveBeenCalledWith({ where: { id: FOOD.id, userId: USER_ID } });
       expect(transaction.create).toHaveBeenCalledWith({
         data: {
           userId: USER_ID,
           type: 'expense',
           date: new Date('2026-12-10T00:00:00Z'),
-          category: 'FOOD',
+          categoryId: FOOD.id,
           amount: 12000,
           memo: '',
         },
+        include: TRANSACTION_INCLUDE,
       });
     });
 
-    it('type과 category가 맞지 않으면 400이고 저장하지 않는다', async () => {
+    it('type과 카테고리 유형이 맞지 않으면 400이고 저장하지 않는다', async () => {
       await expect(
         service.create(USER_ID, {
           type: 'income',
           date: '2026-12-10',
-          category: 'FOOD',
+          categoryId: FOOD.id,
           amount: 1,
           memo: '',
         }),
       ).rejects.toThrow(CATEGORY_TYPE_MISMATCH_MESSAGE);
+      expect(transaction.create).not.toHaveBeenCalled();
+    });
+
+    it('없거나 다른 사람의 카테고리면 400이고 저장하지 않는다', async () => {
+      category.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.create(USER_ID, {
+          type: 'expense',
+          date: '2026-12-10',
+          categoryId: FOOD.id,
+          amount: 1,
+          memo: '',
+        }),
+      ).rejects.toThrow(CATEGORY_MESSAGES.categoryNotFound);
       expect(transaction.create).not.toHaveBeenCalled();
     });
   });
@@ -365,8 +399,10 @@ describe('TransactionsService', () => {
       expect(transaction.update).not.toHaveBeenCalled();
     });
 
-    it('type만 바꿔도 기존 category와 합쳐 검사한다', async () => {
-      transaction.findFirst.mockResolvedValue(makeRow({ type: 'expense', category: 'FOOD' }));
+    it('type만 바꿔도 기존 카테고리와 합쳐 검사한다', async () => {
+      transaction.findFirst.mockResolvedValue(
+        makeRow({ type: 'expense', ...withCategory('FOOD') }),
+      );
 
       await expect(service.update(USER_ID, TX_ID, { type: 'income' })).rejects.toThrow(
         CATEGORY_TYPE_MISMATCH_MESSAGE,
@@ -374,21 +410,32 @@ describe('TransactionsService', () => {
       expect(transaction.update).not.toHaveBeenCalled();
     });
 
-    it('category만 바꿔도 기존 type과 합쳐 검사한다', async () => {
-      transaction.findFirst.mockResolvedValue(makeRow({ type: 'expense', category: 'FOOD' }));
+    it('categoryId만 바꿔도 기존 type과 합쳐 검사한다', async () => {
+      transaction.findFirst.mockResolvedValue(
+        makeRow({ type: 'expense', ...withCategory('FOOD') }),
+      );
 
-      await expect(service.update(USER_ID, TX_ID, { category: 'SALARY' })).rejects.toThrow(
+      await expect(service.update(USER_ID, TX_ID, { categoryId: SALARY.id })).rejects.toThrow(
         BadRequestException,
       );
+      expect(transaction.update).not.toHaveBeenCalled();
+    });
+
+    it('type과 categoryId를 보내지 않으면 카테고리를 다시 읽지 않는다', async () => {
+      transaction.findFirst.mockResolvedValue(makeRow());
+      transaction.update.mockResolvedValue(makeRow({ amount: 3 }));
+
+      await service.update(USER_ID, TX_ID, { amount: 3 });
+      expect(category.findFirst).not.toHaveBeenCalled();
     });
 
     it('보낸 필드만 바꾸고 소유자 조건으로 수정한다', async () => {
       transaction.findFirst.mockResolvedValue(makeRow());
-      transaction.update.mockResolvedValue(makeRow({ type: 'income', category: 'SALARY' }));
+      transaction.update.mockResolvedValue(makeRow({ type: 'income', ...withCategory('SALARY') }));
 
       const result = await service.update(USER_ID, TX_ID, {
         type: 'income',
-        category: 'SALARY',
+        categoryId: SALARY.id,
         date: '2026-12-01',
       });
 
@@ -396,14 +443,14 @@ describe('TransactionsService', () => {
         where: { id: TX_ID, userId: USER_ID },
         data: {
           type: 'income',
-          category: 'SALARY',
+          categoryId: SALARY.id,
           amount: undefined,
           memo: undefined,
           date: new Date('2026-12-01T00:00:00Z'),
         },
-        include: { installmentPlan: { select: { totalMonths: true } } },
+        include: TRANSACTION_INCLUDE,
       });
-      expect(result.category).toBe('SALARY');
+      expect(result).toMatchObject(withCategory('SALARY'));
     });
 
     it('할부 회차 내역은 금액, 날짜, 카테고리, 메모를 고칠 수 있다', async () => {
@@ -411,20 +458,20 @@ describe('TransactionsService', () => {
       const installment = { installmentPlanId: PLAN_ID, installmentIndex: 2 };
       transaction.findFirst.mockResolvedValue(makeRow(installment));
       transaction.update.mockResolvedValue({
-        ...makeRow({ ...installment, amount: 5000, category: 'SHOPPING' }),
+        ...makeRow({ ...installment, amount: 5000, ...withCategory('SHOPPING') }),
         installmentPlan: { totalMonths: 3 },
       });
 
       const result = await service.update(USER_ID, TX_ID, {
         amount: 5000,
-        category: 'SHOPPING',
+        categoryId: SHOPPING.id,
         date: '2026-12-20',
         memo: '수정',
       });
 
       expect(result).toMatchObject({
         amount: 5000,
-        category: 'SHOPPING',
+        ...withCategory('SHOPPING'),
         installmentPlanId: PLAN_ID,
         installmentIndex: 2,
         installmentEndIndex: null,
@@ -439,7 +486,7 @@ describe('TransactionsService', () => {
       );
 
       await expect(
-        service.update(USER_ID, TX_ID, { type: 'income', category: 'SALARY' }),
+        service.update(USER_ID, TX_ID, { type: 'income', categoryId: SALARY.id }),
       ).rejects.toThrow(MESSAGES.installmentType);
       expect(transaction.update).not.toHaveBeenCalled();
     });

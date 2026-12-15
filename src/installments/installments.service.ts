@@ -1,11 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InstallmentPlan, Prisma, TransactionType } from '@prisma/client';
+import {
+  CATEGORY_REF_INCLUDE,
+  CategoryRef,
+  findCategoryForType,
+  toCategoryRef,
+} from '../categories/category-ref';
 import { formatDateOnly, parseDateOnly, todayInSeoul } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  INSTALLMENT_PLAN_INCLUDE,
-  toTransactionResponse,
-} from '../transactions/transactions.service';
+import { TRANSACTION_INCLUDE, toTransactionResponse } from '../transactions/transactions.service';
 import { CreateInstallmentDto } from './dto/create-installment.dto';
 import {
   InstallmentListResponseDto,
@@ -57,15 +60,19 @@ function toDate(value: string, message: string): Date {
   return date;
 }
 
+/** 계획과 응답에 넣을 카테고리(이름, 색) */
+export type InstallmentPlanRow = InstallmentPlan & { category: CategoryRef };
+
 /** 계획과 회차 내역 → 요약 응답 */
 export function toInstallmentPlanResponse(
-  plan: InstallmentPlan,
+  plan: InstallmentPlanRow,
   rows: InstallmentRow[],
   today: string,
 ): InstallmentPlanResponseDto {
   return {
     id: plan.id,
-    category: plan.category,
+    categoryId: plan.categoryId,
+    category: toCategoryRef(plan.category),
     memo: plan.memo,
     totalAmount: plan.totalAmount,
     totalMonths: plan.totalMonths,
@@ -90,6 +97,13 @@ export class InstallmentsService {
       throw new BadRequestException(INSTALLMENT_MESSAGES.totalAmountBelowMonths);
     }
     const startDate = toDate(dto.startDate, INSTALLMENT_MESSAGES.startDate);
+    await findCategoryForType(
+      this.prisma,
+      userId,
+      dto.categoryId,
+      TransactionType.expense,
+      INSTALLMENT_MESSAGES.category,
+    );
     const amounts = splitInstallmentAmounts(dto.totalAmount, dto.totalMonths);
     const dates = installmentDates(dto.startDate, dto.totalMonths);
     const memo = dto.memo ?? '';
@@ -98,19 +112,20 @@ export class InstallmentsService {
       const plan = await tx.installmentPlan.create({
         data: {
           userId,
-          category: dto.category,
+          categoryId: dto.categoryId,
           totalAmount: dto.totalAmount,
           totalMonths: dto.totalMonths,
           startDate,
           memo,
         },
+        include: CATEGORY_REF_INCLUDE,
       });
       const rows = await tx.transaction.createManyAndReturn({
         data: amounts.map((amount, i) => ({
           userId,
           type: TransactionType.expense,
           date: toDate(dates[i], INSTALLMENT_MESSAGES.startDate),
-          category: dto.category,
+          categoryId: dto.categoryId,
           amount,
           memo,
           installmentPlanId: plan.id,
@@ -128,7 +143,10 @@ export class InstallmentsService {
     const today = query.today ?? todayInSeoul();
     const plans = await this.prisma.installmentPlan.findMany({
       where: { userId },
-      include: { transactions: { select: ROW_SELECT, orderBy: ROW_ORDER } },
+      include: {
+        ...CATEGORY_REF_INCLUDE,
+        transactions: { select: ROW_SELECT, orderBy: ROW_ORDER },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
 
@@ -241,13 +259,20 @@ export class InstallmentsService {
       const prepaid = await tx.transaction.update({
         where: { id: first.id },
         data,
-        include: INSTALLMENT_PLAN_INCLUDE,
+        include: TRANSACTION_INCLUDE,
       });
 
       const settled = unpaid.length === targets.length;
       const plan = settled
-        ? await tx.installmentPlan.update({ where: { id }, data: { settledAt: new Date() } })
-        : await tx.installmentPlan.findUniqueOrThrow({ where: { id } });
+        ? await tx.installmentPlan.update({
+            where: { id },
+            data: { settledAt: new Date() },
+            include: CATEGORY_REF_INCLUDE,
+          })
+        : await tx.installmentPlan.findUniqueOrThrow({
+            where: { id },
+            include: CATEGORY_REF_INCLUDE,
+          });
       const rows = await tx.transaction.findMany({
         where: { installmentPlanId: id, userId },
         select: ROW_SELECT,

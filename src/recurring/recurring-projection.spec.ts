@@ -1,3 +1,5 @@
+import { CATEGORY_REF_INCLUDE } from '../categories/category-ref';
+import { withCategory } from '../categories/category.fixtures';
 import { resolveBudgetPeriod } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -17,7 +19,7 @@ function makeRule(overrides: Partial<ProjectableRule> = {}): ProjectableRule {
   return {
     id: RULE_ID,
     type: 'income',
-    category: 'SALARY',
+    ...withCategory('SALARY'),
     amount: 1_200_000,
     memo: '월급',
     dayOfMonth: 10,
@@ -42,7 +44,7 @@ describe('projectOccurrences', () => {
         month: '2026-12',
         type: 'income',
         date: '2026-12-10',
-        category: 'SALARY',
+        ...withCategory('SALARY'),
         amount: 1_200_000,
         memo: '월급',
         createdAt: new Date('2026-01-01T00:00:00Z'),
@@ -167,6 +169,7 @@ describe('loadProjectedOccurrences', () => {
         startMonth: { lte: '2026-12' },
         OR: [{ endMonth: null }, { endMonth: { gte: '2026-11' } }],
       },
+      include: CATEGORY_REF_INCLUDE,
     });
     // 규칙이 없으면 저장된 발생분과 건너뛰기는 읽지 않습니다.
     expect(transaction.findMany).not.toHaveBeenCalled();

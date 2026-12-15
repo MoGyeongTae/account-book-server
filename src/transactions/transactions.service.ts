@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, Transaction, TransactionCategory, TransactionType } from '@prisma/client';
+import { Prisma, Transaction, TransactionType } from '@prisma/client';
 import {
-  CATEGORY_TYPE_MISMATCH_MESSAGE,
-  isCategoryOfType,
-} from '../categories/categories.constants';
+  CATEGORY_REF_SELECT,
+  CategoryRef,
+  findCategoryForType,
+  toCategoryRef,
+} from '../categories/category-ref';
 import {
   addOneYear,
   formatDateOnly,
@@ -37,13 +39,15 @@ const LIST_ORDER: Prisma.TransactionOrderByWithRelationInput[] = [
   { id: 'desc' },
 ];
 
-/** 할부 회차 내역의 응답에 계획의 총 개월 수를 넣기 위해 함께 읽는 관계 */
-export const INSTALLMENT_PLAN_INCLUDE = {
+/** 응답에 넣을 카테고리(이름, 색)와 할부 계획의 총 개월 수를 함께 읽는 관계 */
+export const TRANSACTION_INCLUDE = {
+  category: { select: CATEGORY_REF_SELECT },
   installmentPlan: { select: { totalMonths: true } },
 } as const satisfies Prisma.TransactionInclude;
 
-/** 저장된 내역. 할부 회차면 계획의 totalMonths를 함께 읽어 옵니다(INSTALLMENT_PLAN_INCLUDE). */
+/** 저장된 내역. 카테고리와, 할부 회차면 계획의 totalMonths를 함께 읽어 옵니다(TRANSACTION_INCLUDE). */
 export type TransactionRow = Transaction & {
+  category: CategoryRef;
   installmentPlan?: { totalMonths: number } | null;
 };
 
@@ -58,7 +62,8 @@ export function toTransactionResponse(row: TransactionRow): TransactionResponseD
     id: row.id,
     type: row.type,
     date: formatDateOnly(row.date),
-    category: row.category,
+    categoryId: row.categoryId,
+    category: toCategoryRef(row.category),
     amount: row.amount,
     memo: row.memo,
     isRecurring,
@@ -79,7 +84,8 @@ export function toVirtualTransactionResponse(item: ProjectedOccurrence): Transac
     id: item.id,
     type: item.type,
     date: item.date,
-    category: item.category,
+    categoryId: item.categoryId,
+    category: toCategoryRef(item.category),
     amount: item.amount,
     memo: item.memo,
     isRecurring: true,
@@ -117,12 +123,6 @@ function toDate(value: string): Date {
     throw new BadRequestException(MESSAGES.date);
   }
   return date;
-}
-
-function assertCategoryMatchesType(type: TransactionType, category: TransactionCategory): void {
-  if (!isCategoryOfType(type, category)) {
-    throw new BadRequestException(CATEGORY_TYPE_MISMATCH_MESSAGE);
-  }
 }
 
 /** 목록 쿼리(month 또는 from/to)를 포함 범위로 바꿉니다. 규칙에 어긋나면 400입니다. */
@@ -175,7 +175,7 @@ export class TransactionsService {
     const [rows, projected] = await Promise.all([
       this.prisma.transaction.findMany({
         where: { userId, date: { gte: start, lte: end }, ...storedRecurringExclusion(query) },
-        include: INSTALLMENT_PLAN_INCLUDE,
+        include: TRANSACTION_INCLUDE,
         orderBy: LIST_ORDER,
       }),
       loadProjectedOccurrences(this.prisma, userId, {
@@ -208,17 +208,18 @@ export class TransactionsService {
   }
 
   async create(userId: string, dto: CreateTransactionDto): Promise<TransactionResponseDto> {
-    assertCategoryMatchesType(dto.type, dto.category);
+    await findCategoryForType(this.prisma, userId, dto.categoryId, dto.type);
 
     const row = await this.prisma.transaction.create({
       data: {
         userId,
         type: dto.type,
         date: toDate(dto.date),
-        category: dto.category,
+        categoryId: dto.categoryId,
         amount: dto.amount,
         memo: dto.memo ?? '',
       },
+      include: TRANSACTION_INCLUDE,
     });
     return toTransactionResponse(row);
   }
@@ -235,16 +236,18 @@ export class TransactionsService {
     }
 
     const type = dto.type ?? existing.type;
-    const category = dto.category ?? existing.category;
     // 할부 회차는 지출 내역으로만 둡니다(금액, 날짜, 카테고리, 메모는 고칠 수 있습니다).
     if (existing.installmentPlanId !== null && type !== TransactionType.expense) {
       throw new BadRequestException(MESSAGES.installmentType);
     }
-    assertCategoryMatchesType(type, category);
+    // type이나 categoryId 하나만 보내도 기존 값과 합쳐 내 카테고리인지, 유형이 맞는지 검사합니다.
+    if (dto.type !== undefined || dto.categoryId !== undefined) {
+      await findCategoryForType(this.prisma, userId, dto.categoryId ?? existing.categoryId, type);
+    }
 
-    const data: Prisma.TransactionUpdateInput = {
+    const data: Prisma.TransactionUncheckedUpdateInput = {
       type: dto.type,
-      category: dto.category,
+      categoryId: dto.categoryId,
       amount: dto.amount,
       memo: dto.memo,
       date: dto.date === undefined ? undefined : toDate(dto.date),
@@ -255,7 +258,7 @@ export class TransactionsService {
       const row = await this.prisma.transaction.update({
         where: { id, userId },
         data,
-        include: INSTALLMENT_PLAN_INCLUDE,
+        include: TRANSACTION_INCLUDE,
       });
       return toTransactionResponse(row);
     } catch (error) {

@@ -5,11 +5,20 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
-import { CATEGORY_TYPE_MISMATCH_MESSAGE } from '../src/categories/categories.constants';
+import {
+  CATEGORY_MESSAGES,
+  CATEGORY_TYPE_MISMATCH_MESSAGE,
+} from '../src/categories/categories.constants';
 import { currentMonthInSeoul } from '../src/common/date-only';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RECURRING_MESSAGES } from '../src/recurring/recurring.constants';
 import { MESSAGES } from '../src/transactions/transactions.constants';
+import {
+  categoryIdOf,
+  legacyResponse,
+  registerCategories,
+  withCategoryId,
+} from './helpers/categories';
 
 interface RuleBody {
   id: string;
@@ -84,32 +93,58 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
     const res = await http()
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
-      .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+      .expect(201)
+      .expect(legacyResponse);
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
   async function createRule(token: string, input: object): Promise<RuleBody> {
-    const res = await http().post('/api/recurring').set(auth(token)).send(input).expect(201);
+    const res = await http()
+      .post('/api/recurring')
+      .set(auth(token))
+      .send(withCategoryId(token, input))
+      .expect(201)
+      .expect(legacyResponse);
     return res.body as RuleBody;
   }
 
   async function listRules(token: string): Promise<RuleListBody> {
-    const res = await http().get('/api/recurring').set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/recurring')
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as RuleListBody;
   }
 
   async function list(token: string, query: Record<string, string>): Promise<TransactionBody[]> {
-    const res = await http().get('/api/transactions').query(query).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/transactions')
+      .query(query)
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as TransactionBody[];
   }
 
   async function summary(token: string, query: Record<string, string>): Promise<SummaryBody> {
-    const res = await http().get('/api/summary/monthly').query(query).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/summary/monthly')
+      .query(query)
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as SummaryBody;
   }
 
   function putOccurrence(token: string, ruleId: string, month: string, body: object = {}) {
-    return http().put(`/api/recurring/${ruleId}/occurrences/${month}`).set(auth(token)).send(body);
+    return http()
+      .put(`/api/recurring/${ruleId}/occurrences/${month}`)
+      .set(auth(token))
+      .send(withCategoryId(token, body))
+      .expect(legacyResponse);
   }
 
   function skipOccurrence(token: string, ruleId: string, month: string) {
@@ -172,7 +207,7 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
           data: {
             userId: user.id,
             type: 'expense',
-            category: 'FOOD',
+            categoryId: categoryIdOf(tokenA, 'FOOD'),
             amount: 1,
             dayOfMonth: 1,
             startMonth: '2026-01',
@@ -264,12 +299,14 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
       [{ endMonth: '2026-1' }, RECURRING_MESSAGES.endMonth],
       [{ startMonth: '2026-12', endMonth: '2026-11' }, RECURRING_MESSAGES.monthOrder],
       [{ type: 'transfer' }, MESSAGES.type],
+      [{ category: 'food' }, MESSAGES.categoryId],
+      [{ category: randomUUID() }, CATEGORY_MESSAGES.categoryNotFound],
     ])('%j → 400', async (overrides, message) => {
       await expect400(
         http()
           .post('/api/recurring')
           .set(auth(tokenA))
-          .send({ ...valid, ...overrides }),
+          .send(withCategoryId(tokenA, { ...valid, ...overrides })),
         message,
       );
     });
@@ -325,14 +362,16 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         .patch(`/api/recurring/${internet.id}`)
         .set(auth(tokenA))
         .send({ memo: '인터넷 요금', endMonth: '2030-12' })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       expect(res.body).toEqual({ ...internet, memo: '인터넷 요금', endMonth: '2030-12' });
 
       const cleared = await http()
         .patch(`/api/recurring/${internet.id}`)
         .set(auth(tokenA))
         .send({ endMonth: null, memo: '인터넷' })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       expect(cleared.body).toEqual(internet);
     });
 
@@ -357,8 +396,16 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
       const res = await http()
         .post('/api/transactions')
         .set(auth(tokenA))
-        .send({ type: 'expense', date: '2026-12-12', category: 'FOOD', amount: 12000 })
-        .expect(201);
+        .send(
+          withCategoryId(tokenA, {
+            type: 'expense',
+            date: '2026-12-12',
+            category: 'FOOD',
+            amount: 12000,
+          }),
+        )
+        .expect(201)
+        .expect(legacyResponse);
       lunch = res.body as TransactionBody;
     });
 
@@ -534,7 +581,9 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
       const res = await putOccurrence(tokenA, salary.id, '2026-11', {
         amount: 1_500_000,
         memo: '보너스 포함',
-      }).expect(200);
+      })
+        .expect(200)
+        .expect(legacyResponse);
       edited = res.body as TransactionBody;
       expect(edited).toEqual({
         id: expect.stringMatching(UUID) as unknown,
@@ -559,9 +608,9 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
     });
 
     it('다시 PUT하면 같은 내역을 고치고, 뺀 필드는 저장된 값을 유지한다', async () => {
-      const res = await putOccurrence(tokenA, salary.id, '2026-11', { date: '2026-11-11' }).expect(
-        200,
-      );
+      const res = await putOccurrence(tokenA, salary.id, '2026-11', { date: '2026-11-11' })
+        .expect(200)
+        .expect(legacyResponse);
       expect(res.body).toEqual({ ...edited, date: '2026-11-11' });
       edited = res.body as TransactionBody;
     });
@@ -571,7 +620,8 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         .patch(`/api/transactions/${edited.id}`)
         .set(auth(tokenA))
         .send({ memo: '직접 수정' })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       expect(res.body).toEqual({ ...edited, memo: '직접 수정' });
     });
 
@@ -599,7 +649,9 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
     });
 
     it('건너뛴 달을 PUT하면 건너뛰기가 지워지고 저장된다', async () => {
-      const res = await putOccurrence(tokenA, salary.id, '2026-10').expect(200);
+      const res = await putOccurrence(tokenA, salary.id, '2026-10')
+        .expect(200)
+        .expect(legacyResponse);
       expect(res.body).toMatchObject({ date: '2026-10-10', amount: 1_200_000, memo: '월급' });
       await expect(
         prisma.recurringSkip.count({ where: { ruleId: salary.id, month: '2026-10' } }),
@@ -616,14 +668,16 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
     });
 
     it('저장된 발생분을 DELETE /api/transactions/:id로 지우면 예정 항목이 다시 나타나지 않는다', async () => {
-      const res = await putOccurrence(tokenA, salary.id, '2026-08').expect(200);
+      const res = await putOccurrence(tokenA, salary.id, '2026-08')
+        .expect(200)
+        .expect(legacyResponse);
       const { id } = res.body as TransactionBody;
       await http().delete(`/api/transactions/${id}`).set(auth(tokenA)).expect(204);
 
       const rows = await list(tokenA, { month: '2026-08', today: '2026-08-01' });
       expect(ofRule(rows, salary.id)).toEqual([]);
       // 다시 PUT하면 되살릴 수 있습니다.
-      await putOccurrence(tokenA, salary.id, '2026-08').expect(200);
+      await putOccurrence(tokenA, salary.id, '2026-08').expect(200).expect(legacyResponse);
       expect(ofRule(await list(tokenA, { month: '2026-08' }), salary.id)).toHaveLength(1);
     });
 
@@ -640,7 +694,7 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         skipOccurrence(tokenA, rule.id, '2026-03'),
         RECURRING_MESSAGES.monthOutOfRange,
       );
-      await putOccurrence(tokenA, rule.id, '2026-02').expect(200);
+      await putOccurrence(tokenA, rule.id, '2026-02').expect(200).expect(legacyResponse);
       const rows = await list(tokenA, { from: '2026-01-01', to: '2026-06-30' });
       expect(ofRule(rows, rule.id).map((row) => row.recurringMonth)).toEqual([
         '2026-02',
@@ -656,7 +710,8 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         .patch(`/api/recurring/${internet.id}`)
         .set(auth(tokenA))
         .send({ isActive: false })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
 
       const rows = await list(tokenA, { month: '2026-12', today: '2026-12-15' });
       expect(ofRule(rows, internet.id)).toEqual([]);
@@ -669,13 +724,17 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         .patch(`/api/recurring/${internet.id}`)
         .set(auth(tokenA))
         .send({ isActive: true })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       expect(ofRule(await list(tokenA, { month: '2026-12' }), internet.id)).toHaveLength(1);
     });
 
     it('규칙을 지우면 예정 항목은 사라지고 수정해서 저장한 내역은 일반 내역으로 남는다', async () => {
-      const saved = (await putOccurrence(tokenA, salary.id, '2026-09', { amount: 999 }).expect(200))
-        .body as TransactionBody;
+      const saved = (
+        await putOccurrence(tokenA, salary.id, '2026-09', { amount: 999 })
+          .expect(200)
+          .expect(legacyResponse)
+      ).body as TransactionBody;
 
       await http().delete(`/api/recurring/${salary.id}`).set(auth(tokenA)).expect(204);
 
@@ -744,7 +803,8 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         .put('/api/budgets/settings')
         .set(auth(tokenC))
         .send({ cycleStartDay: 25 })
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       // 금액이 자릿수마다 달라서 합계만 보고도 어느 규칙이 들어갔는지 알 수 있습니다.
       for (const [dayOfMonth, amount] of [
         [24, 1],
@@ -798,7 +858,9 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
 
     it('기간 밖으로 옮겨 저장한 발생분은 그 기간에서 빠지고 예정 항목도 다시 생기지 않는다', async () => {
       // 2026-12의 반복일 24(12-24, 2026-12 예산 월)를 12-26(2027-01 예산 월)으로 옮깁니다.
-      await putOccurrence(tokenC, rules[24].id, '2026-12', { date: '2026-12-26' }).expect(200);
+      await putOccurrence(tokenC, rules[24].id, '2026-12', { date: '2026-12-26' })
+        .expect(200)
+        .expect(legacyResponse);
       await expect(
         summary(tokenC, { month: '2026-12', today: '2026-11-01' }),
       ).resolves.toMatchObject({ expenseTotal: 110 });

@@ -79,7 +79,7 @@ export class InstallmentsController {
   @ApiCreatedResponse({ type: InstallmentPlanResponseDto })
   @ApiBadRequestResponse({
     description:
-      '지출이 아닌 카테고리, 개월 수 2 ~ 36 밖, 총액 1 ~ 1,000,000,000 밖, 총액 < 개월 수, 날짜 형식 오류, 메모 200자 초과',
+      'categoryId가 내 카테고리가 아니거나 지출 카테고리가 아님, 개월 수 2 ~ 36 밖, 총액 1 ~ 1,000,000,000 밖, 총액 < 개월 수, 날짜 형식 오류, 메모 200자 초과',
   })
   create(
     @CurrentUser('id') userId: string,

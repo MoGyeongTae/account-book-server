@@ -1,8 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
-import { ALL_CATEGORIES } from '../../categories/categories.constants';
+import { IsInt, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { IsDateOnly } from '../../common/date-only.validators';
 import { trimString } from '../../transactions/dto/create-transaction.dto';
 import {
@@ -17,7 +15,7 @@ const present = (_: object, value: unknown): boolean => value !== undefined;
 /**
  * 반복 규칙 한 달 발생분 수정(저장) 요청 본문. 모든 필드가 선택입니다.
  * 뺀 필드는 이미 저장한 발생분이 있으면 그 값, 없으면 규칙의 값(date는 그 달의 반복일)을 씁니다.
- * type은 규칙의 type을 따르고, category는 그 type에 맞아야 합니다.
+ * type은 규칙의 type을 따르고, categoryId는 그 type과 같은 유형의 내 카테고리여야 합니다.
  */
 export class PutOccurrenceDto {
   @ApiProperty({ type: 'integer', required: false, minimum: AMOUNT_MIN, maximum: AMOUNT_MAX })
@@ -44,11 +42,11 @@ export class PutOccurrenceDto {
   date?: string;
 
   @ApiProperty({
-    enum: ALL_CATEGORIES,
     required: false,
-    description: '규칙의 type에 맞는 카테고리',
+    format: 'uuid',
+    description: '규칙의 type과 같은 유형의 내 카테고리 id',
   })
   @ValidateIf(present)
-  @IsIn(ALL_CATEGORIES, { message: MESSAGES.category })
-  category?: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId?: string;
 }

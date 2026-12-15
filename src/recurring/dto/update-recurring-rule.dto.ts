@@ -1,8 +1,18 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator';
+import { TRANSACTION_TYPES } from '../../categories/categories.constants';
 import { IsMonth } from '../../common/date-only.validators';
 import { trimString } from '../../transactions/dto/create-transaction.dto';
 import {
@@ -18,7 +28,7 @@ const present = (_: object, value: unknown): boolean => value !== undefined;
 
 /**
  * 반복 규칙 수정 요청 본문. 보낸 필드만 바꿉니다.
- * type/category, startMonth/endMonth 중 하나만 보내도 기존 값과 합쳐 검사합니다.
+ * type/categoryId, startMonth/endMonth 중 하나만 보내도 기존 값과 합쳐 검사합니다.
  * 바꾼 내용은 아직 저장(수정)하지도 건너뛰지도 않은 모든 달(지난 달 포함)에 적용됩니다.
  */
 export class UpdateRecurringRuleDto {
@@ -27,10 +37,14 @@ export class UpdateRecurringRuleDto {
   @IsIn(TRANSACTION_TYPES, { message: MESSAGES.type })
   type?: TransactionType;
 
-  @ApiProperty({ enum: ALL_CATEGORIES, required: false })
+  @ApiProperty({
+    required: false,
+    format: 'uuid',
+    description: 'type(보내지 않으면 기존 type)과 같은 유형의 내 카테고리 id',
+  })
   @ValidateIf(present)
-  @IsIn(ALL_CATEGORIES, { message: MESSAGES.category })
-  category?: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId?: string;
 
   @ApiProperty({ type: 'integer', required: false, minimum: AMOUNT_MIN, maximum: AMOUNT_MAX })
   @ValidateIf(present)

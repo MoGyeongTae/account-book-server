@@ -1,6 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory } from '@prisma/client';
-import { EXPENSE_CATEGORIES } from '../../categories/categories.constants';
+import { CategoryRefDto } from '../../categories/dto/category-ref.dto';
 import { TransactionResponseDto } from '../../transactions/dto/transaction-response.dto';
 
 const STATUSES = ['active', 'matured', 'settled'] as const;
@@ -25,8 +24,11 @@ export class InstallmentPlanResponseDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;
 
-  @ApiProperty({ enum: EXPENSE_CATEGORIES })
-  category!: TransactionCategory;
+  @ApiProperty({ format: 'uuid', description: '지출 카테고리 id (category.id와 같음)' })
+  categoryId!: string;
+
+  @ApiProperty({ type: CategoryRefDto, description: '카테고리 이름과 색' })
+  category!: CategoryRefDto;
 
   @ApiProperty({ example: '노트북' })
   memo!: string;

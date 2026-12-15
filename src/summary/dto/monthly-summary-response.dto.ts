@@ -1,14 +1,20 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
 import { BudgetPeriodDto } from '../../budgets/dto/budget-period.dto';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { CATEGORY_COLORS, TRANSACTION_TYPES } from '../../categories/categories.constants';
 
 export class CategoryTotalDto {
   @ApiProperty({ enum: TRANSACTION_TYPES })
   type!: TransactionType;
 
-  @ApiProperty({ enum: ALL_CATEGORIES })
-  category!: TransactionCategory;
+  @ApiProperty({ format: 'uuid' })
+  categoryId!: string;
+
+  @ApiProperty({ example: '식비' })
+  categoryName!: string;
+
+  @ApiProperty({ enum: CATEGORY_COLORS, example: 'coral', description: '색상 프리셋 키' })
+  categoryColor!: string;
 
   @ApiProperty({ example: 52000 })
   total!: number;
@@ -40,7 +46,8 @@ export class MonthlySummaryResponseDto {
 
   @ApiProperty({
     type: [CategoryTotalDto],
-    description: '내역이 있는 카테고리만. income 먼저, 그 안에서 합계 내림차순',
+    description:
+      '내역이 있는 카테고리만. income 먼저, 그 안에서 합계 내림차순, 같으면 카테고리 순서(sortOrder)',
   })
   byCategory!: CategoryTotalDto[];
 

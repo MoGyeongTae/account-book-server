@@ -84,7 +84,8 @@ export class RecurringController {
   })
   @ApiCreatedResponse({ type: RecurringRuleResponseDto })
   @ApiBadRequestResponse({
-    description: '형식 오류, type과 category 조합 불일치, 반복일 1 ~ 31 밖, 종료 월 < 시작 월',
+    description:
+      '형식 오류, categoryId가 내 카테고리가 아니거나 type과 유형 불일치, 반복일 1 ~ 31 밖, 종료 월 < 시작 월',
   })
   create(
     @CurrentUser('id') userId: string,
@@ -98,12 +99,13 @@ export class RecurringController {
     summary: '반복 규칙 수정',
     description:
       '보낸 필드만 바꿉니다(isActive로 일시 중지/재개). 아직 저장(수정)하지도 건너뛰지도 않은 모든 달에 바로 적용됩니다. ' +
-      'type/category, startMonth/endMonth는 기존 값과 합쳐 검사합니다.',
+      'type/categoryId, startMonth/endMonth는 기존 값과 합쳐 검사합니다.',
   })
   @ApiParam(ID_PARAM)
   @ApiOkResponse({ type: RecurringRuleResponseDto })
   @ApiBadRequestResponse({
-    description: 'id가 UUID가 아님, 형식 오류, type과 category 조합 불일치, 종료 월 < 시작 월',
+    description:
+      'id가 UUID가 아님, 형식 오류, categoryId가 내 카테고리가 아니거나 type과 유형 불일치, 종료 월 < 시작 월',
   })
   @ApiNotFoundResponse({ description: '없거나 다른 사용자의 규칙' })
   update(
@@ -141,7 +143,7 @@ export class RecurringController {
   @ApiOkResponse({ type: TransactionResponseDto })
   @ApiBadRequestResponse({
     description:
-      'id/month 형식 오류, month가 규칙의 시작 월 ~ 종료 월 밖, date가 그 달 밖, 규칙 type과 category 불일치',
+      'id/month 형식 오류, month가 규칙의 시작 월 ~ 종료 월 밖, date가 그 달 밖, categoryId가 내 카테고리가 아니거나 규칙 type과 유형 불일치',
   })
   @ApiNotFoundResponse({ description: '없거나 다른 사용자의 규칙' })
   putOccurrence(

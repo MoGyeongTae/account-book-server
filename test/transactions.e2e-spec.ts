@@ -6,13 +6,20 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import {
-  CATEGORY_LABELS,
+  CATEGORY_MESSAGES,
   CATEGORY_TYPE_MISMATCH_MESSAGE,
-  EXPENSE_CATEGORIES,
-  INCOME_CATEGORIES,
 } from '../src/categories/categories.constants';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MESSAGES } from '../src/transactions/transactions.constants';
+import {
+  CategoriesBody,
+  categoryIdOf,
+  CategoryTotalBody,
+  legacyCategory,
+  legacySummary,
+  registerCategories,
+  withCategoryId,
+} from './helpers/categories';
 
 interface TransactionBody {
   id: string;
@@ -49,17 +56,31 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
       .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
+  /** 응답의 categoryId/category 객체를 옛 코드(category: 'FOOD')로 바꿉니다. */
+  type RawTransaction = Omit<TransactionBody, 'category'> & {
+    categoryId: string;
+    category: { id: string; name: string; color: string };
+  };
+  const legacy = (body: unknown): TransactionBody => legacyCategory(body as RawTransaction);
+  const summaryOf = (body: unknown) => legacySummary(body as { byCategory: CategoryTotalBody[] });
+
   async function create(token: string, input: TransactionInput): Promise<TransactionBody> {
-    const res = await http().post('/api/transactions').set(auth(token)).send(input).expect(201);
-    return res.body as TransactionBody;
+    const res = await http()
+      .post('/api/transactions')
+      .set(auth(token))
+      .send(withCategoryId(token, input))
+      .expect(201);
+    return legacy(res.body);
   }
 
   async function list(token: string, query: Record<string, string>): Promise<TransactionBody[]> {
     const res = await http().get('/api/transactions').query(query).set(auth(token)).expect(200);
-    return res.body as TransactionBody[];
+    return (res.body as unknown[]).map(legacy);
   }
 
   async function expect400(req: request.Test, message: string): Promise<void> {
@@ -110,7 +131,7 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
             userId: user.id,
             type: 'expense',
             date: new Date('2026-01-01T00:00:00Z'),
-            category: 'FOOD',
+            categoryId: categoryIdOf(tokenA, 'FOOD'),
             amount: 0,
           },
         }),
@@ -132,14 +153,11 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
   });
 
   describe('GET /api/categories', () => {
-    it('서버 상수와 같은 코드·라벨을 프론트 순서대로 준다', async () => {
+    it('가입한 사용자는 기본 카테고리를 가진다 (자세한 검사는 categories.e2e-spec.ts)', async () => {
       const res = await http().get('/api/categories').set(auth(tokenA)).expect(200);
-
-      expect(res.body).toEqual({
-        income: INCOME_CATEGORIES.map((code) => ({ code, label: CATEGORY_LABELS[code] })),
-        expense: EXPENSE_CATEGORIES.map((code) => ({ code, label: CATEGORY_LABELS[code] })),
-      });
-      expect((res.body as { income: { label: string }[] }).income[0].label).toBe('급여');
+      const body = res.body as CategoriesBody;
+      expect(body.income[0].name).toBe('급여');
+      expect(body.expense[0].name).toBe('식비');
     });
   });
 
@@ -151,7 +169,7 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         .send({
           type: 'expense',
           date: '2026-03-15',
-          category: 'FOOD',
+          categoryId: categoryIdOf(tokenA, 'FOOD'),
           amount: 12000,
           memo: ' 점심 ',
         })
@@ -161,7 +179,8 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
         type: 'expense',
         date: '2026-03-15',
-        category: 'FOOD',
+        categoryId: categoryIdOf(tokenA, 'FOOD'),
+        category: { id: categoryIdOf(tokenA, 'FOOD'), name: '식비', color: 'coral' },
         amount: 12000,
         memo: '점심',
         // 반복 규칙 기능으로 추가된 필드. 직접 만든 내역은 항상 아래 값입니다.
@@ -203,15 +222,45 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         http()
           .post('/api/transactions')
           .set(auth(tokenA))
-          .send({ type: 'income', date: '2026-03-15', category: 'FOOD', amount: 1000 }),
+          .send(
+            withCategoryId(tokenA, {
+              type: 'income',
+              date: '2026-03-15',
+              category: 'FOOD',
+              amount: 1000,
+            }),
+          ),
         CATEGORY_TYPE_MISMATCH_MESSAGE,
       );
       await expect400(
         http()
           .post('/api/transactions')
           .set(auth(tokenA))
-          .send({ type: 'expense', date: '2026-03-15', category: 'SALARY', amount: 1000 }),
+          .send(
+            withCategoryId(tokenA, {
+              type: 'expense',
+              date: '2026-03-15',
+              category: 'SALARY',
+              amount: 1000,
+            }),
+          ),
         CATEGORY_TYPE_MISMATCH_MESSAGE,
+      );
+    });
+
+    it('다른 사람의 카테고리나 없는 카테고리면 400이고 저장하지 않는다', async () => {
+      const before = await prisma.transaction.count({ where: { user: { email: emails[0] } } });
+      for (const categoryId of [categoryIdOf(tokenB, 'FOOD'), randomUUID()]) {
+        await expect400(
+          http()
+            .post('/api/transactions')
+            .set(auth(tokenA))
+            .send({ type: 'expense', date: '2026-03-15', categoryId, amount: 1000 }),
+          CATEGORY_MESSAGES.categoryNotFound,
+        );
+      }
+      expect(await prisma.transaction.count({ where: { user: { email: emails[0] } } })).toBe(
+        before,
       );
     });
 
@@ -226,12 +275,17 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
       [{ ...valid, date: '2026-3-15' }, MESSAGES.date],
       [{ ...valid, date: '2026-03-15T00:00:00Z' }, MESSAGES.date],
       [{ ...valid, type: 'transfer' }, MESSAGES.type],
-      [{ ...valid, category: 'food' }, MESSAGES.category],
+      [{ ...valid, category: 'food' }, MESSAGES.categoryId],
+      [{ ...valid, category: undefined }, MESSAGES.categoryId],
+      [{ ...valid, category: 'FOOD', extra: 1 }, 'property extra should not exist'],
       [{ ...valid, memo: 'a'.repeat(201) }, MESSAGES.memoMax],
       [{ ...valid, memo: 1 }, MESSAGES.memoString],
       [{ ...valid, userId: randomUUID() }, 'property userId should not exist'],
     ])('%j → 400 %s', async (body, message) => {
-      await expect400(http().post('/api/transactions').set(auth(tokenA)).send(body), message);
+      await expect400(
+        http().post('/api/transactions').set(auth(tokenA)).send(withCategoryId(tokenA, body)),
+        message,
+      );
     });
 
     it('memo는 200자까지 받는다', async () => {
@@ -345,38 +399,51 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         .send({ amount: 7000, date: '2024-07-31' })
         .expect(200);
 
-      expect(res.body).toEqual({ ...target, amount: 7000, date: '2024-07-31' });
+      expect(legacy(res.body)).toEqual({ ...target, amount: 7000, date: '2024-07-31' });
     });
 
-    it('type만 바꿔서 기존 category와 맞지 않으면 400', async () => {
+    it('type만 바꿔서 기존 카테고리와 맞지 않으면 400', async () => {
       await expect400(
         http().patch(`/api/transactions/${target.id}`).set(auth(tokenA)).send({ type: 'income' }),
         CATEGORY_TYPE_MISMATCH_MESSAGE,
       );
     });
 
-    it('category만 바꿔서 기존 type과 맞지 않으면 400', async () => {
+    it('categoryId만 바꿔서 기존 type과 맞지 않으면 400', async () => {
       await expect400(
         http()
           .patch(`/api/transactions/${target.id}`)
           .set(auth(tokenA))
-          .send({ category: 'INTEREST' }),
+          .send({ categoryId: categoryIdOf(tokenA, 'INTEREST') }),
         CATEGORY_TYPE_MISMATCH_MESSAGE,
       );
     });
 
-    it('type과 category를 함께 바꾸면 된다', async () => {
+    it('다른 사람의 카테고리로는 바꿀 수 없다 (400)', async () => {
+      await expect400(
+        http()
+          .patch(`/api/transactions/${target.id}`)
+          .set(auth(tokenA))
+          .send({ categoryId: categoryIdOf(tokenB, 'SHOPPING') }),
+        CATEGORY_MESSAGES.categoryNotFound,
+      );
+    });
+
+    it('type과 categoryId를 함께 바꾸면 된다', async () => {
       const res = await http()
         .patch(`/api/transactions/${target.id}`)
         .set(auth(tokenA))
-        .send({ type: 'income', category: 'INTEREST', memo: '' })
+        .send({ type: 'income', categoryId: categoryIdOf(tokenA, 'INTEREST'), memo: '' })
         .expect(200);
 
-      expect(res.body).toMatchObject({ type: 'income', category: 'INTEREST', memo: '' });
+      expect(legacy(res.body)).toMatchObject({ type: 'income', category: 'INTEREST', memo: '' });
     });
 
     it.each([
       [{ amount: null }, MESSAGES.amountInt],
+      [{ categoryId: null }, MESSAGES.categoryId],
+      [{ categoryId: 'INTEREST' }, MESSAGES.categoryId],
+      [{ category: 'INTEREST' }, 'property category should not exist'],
       [{ memo: null }, MESSAGES.memoString],
       [{ date: '2024-02-30' }, MESSAGES.date],
       [{ id: randomUUID() }, 'property id should not exist'],
@@ -488,7 +555,7 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         .set(auth(tokenA))
         .expect(200);
 
-      expect(res.body).toEqual({
+      expect(summaryOf(res.body)).toEqual({
         month: '2023-10',
         incomeTotal: 3_000_001_234,
         expenseTotal: 71500,

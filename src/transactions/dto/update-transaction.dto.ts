@@ -1,8 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { IsIn, IsInt, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { TRANSACTION_TYPES } from '../../categories/categories.constants';
 import { IsDateOnly } from '../../common/date-only.validators';
 import { AMOUNT_MAX, AMOUNT_MIN, MEMO_MAX_LENGTH, MESSAGES } from '../transactions.constants';
 import { trimString } from './create-transaction.dto';
@@ -12,7 +12,7 @@ const present = (_: object, value: unknown): boolean => value !== undefined;
 
 /**
  * 수정 요청 본문. 보낸 필드만 바꿉니다.
- * type이나 category 중 하나만 보내도 기존 값과 합쳐서 조합을 검사합니다.
+ * type이나 categoryId 중 하나만 보내도 기존 값과 합쳐서 조합을 검사합니다.
  */
 export class UpdateTransactionDto {
   @ApiProperty({ enum: TRANSACTION_TYPES, required: false })
@@ -25,10 +25,14 @@ export class UpdateTransactionDto {
   @IsDateOnly({ message: MESSAGES.date })
   date?: string;
 
-  @ApiProperty({ enum: ALL_CATEGORIES, required: false })
+  @ApiProperty({
+    required: false,
+    format: 'uuid',
+    description: 'type(보내지 않으면 기존 type)과 같은 유형의 내 카테고리 id',
+  })
   @ValidateIf(present)
-  @IsIn(ALL_CATEGORIES, { message: MESSAGES.category })
-  category?: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId?: string;
 
   @ApiProperty({ type: 'integer', required: false, minimum: AMOUNT_MIN, maximum: AMOUNT_MAX })
   @ValidateIf(present)

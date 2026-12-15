@@ -1,18 +1,25 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { InstallmentPlan } from '@prisma/client';
+import { CATEGORY_REF_INCLUDE } from '../categories/category-ref';
+import {
+  CATEGORY_FIXTURES,
+  findFirstCategoryMock,
+  withCategory,
+} from '../categories/category.fixtures';
 import { PrismaService } from '../prisma/prisma.service';
 import { INSTALLMENT_MESSAGES } from './installments.constants';
-import { InstallmentsService } from './installments.service';
+import { InstallmentPlanRow, InstallmentsService } from './installments.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const PLAN_ID = '44444444-4444-4444-8444-444444444444';
 const day = (value: string) => new Date(`${value}T00:00:00Z`);
 
-function makePlan(overrides: Partial<InstallmentPlan> = {}): InstallmentPlan {
+const { SHOPPING, SALARY } = CATEGORY_FIXTURES;
+
+function makePlan(overrides: Partial<InstallmentPlanRow> = {}): InstallmentPlanRow {
   return {
     id: PLAN_ID,
     userId: USER_ID,
-    category: 'SHOPPING',
+    ...withCategory('SHOPPING'),
     totalAmount: 100_000,
     totalMonths: 3,
     startDate: day('2026-12-15'),
@@ -42,7 +49,7 @@ function prepaidRow(amount: number, endIndex: number | null) {
     userId: USER_ID,
     type: 'expense',
     date: day('2026-12-18'),
-    category: 'SHOPPING',
+    ...withCategory('SHOPPING'),
     amount,
     memo: '노트북',
     createdAt: new Date(),
@@ -65,6 +72,7 @@ describe('InstallmentsService', () => {
   >;
   let transaction: Record<'createManyAndReturn' | 'findMany' | 'update' | 'deleteMany', jest.Mock>;
   let $queryRaw: jest.Mock;
+  let category: { findFirst: jest.Mock };
 
   beforeEach(() => {
     installmentPlan = {
@@ -83,16 +91,18 @@ describe('InstallmentsService', () => {
     $queryRaw = jest.fn().mockResolvedValue([{ id: PLAN_ID }]);
     const tx = { installmentPlan, transaction, $queryRaw };
     const $transaction = jest.fn((fn: (client: typeof tx) => unknown) => fn(tx));
+    category = { findFirst: findFirstCategoryMock() };
     service = new InstallmentsService({
       installmentPlan,
       transaction,
+      category,
       $transaction,
     } as unknown as PrismaService);
   });
 
   describe('create', () => {
     const dto = {
-      category: 'SHOPPING' as const,
+      categoryId: SHOPPING.id,
       totalAmount: 100_000,
       totalMonths: 3,
       startDate: '2027-01-31',
@@ -116,6 +126,18 @@ describe('InstallmentsService', () => {
         ['2027-03-31', 33_333, 3],
       ]);
       expect(data.every((d) => d.type === 'expense')).toBe(true);
+      expect(installmentPlan.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ categoryId: SHOPPING.id }) as unknown,
+        }),
+      );
+    });
+
+    it('수입 카테고리면 400이고 저장하지 않는다', async () => {
+      await expect(service.create(USER_ID, { ...dto, categoryId: SALARY.id })).rejects.toThrow(
+        INSTALLMENT_MESSAGES.category,
+      );
+      expect(installmentPlan.create).not.toHaveBeenCalled();
     });
 
     it('총액이 개월 수보다 작으면 400이고 저장하지 않는다', async () => {
@@ -215,6 +237,7 @@ describe('InstallmentsService', () => {
       expect(installmentPlan.update).toHaveBeenCalledWith({
         where: { id: PLAN_ID },
         data: { settledAt: expect.any(Date) as Date },
+        include: CATEGORY_REF_INCLUDE,
       });
     });
   });
