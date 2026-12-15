@@ -30,8 +30,9 @@ src/
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
 ├── summary/             # GET /api/summary/monthly: 월별 요약, GET /api/summary/trend: 월별 추이
 ├── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
-└── recurring/           # /api/recurring: 반복 수입/지출 규칙, 예정 항목 계산(recurring-projection.ts)
-prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget, RecurringRule, RecurringSkip
+├── recurring/           # /api/recurring: 반복 수입/지출 규칙, 예정 항목 계산(recurring-projection.ts)
+└── installments/        # /api/installments: 무이자 할부, 회차 계산(installment-schedule.ts)
+prisma/schema.prisma     # datasource(url, directUrl), User(예산 시작일 포함), RefreshToken, Transaction, MonthlyBudget, RecurringRule, RecurringSkip, InstallmentPlan
 prisma/migrations/       # 커밋된 마이그레이션 SQL
 test/                    # e2e 테스트
 ```
@@ -72,8 +73,8 @@ npm run prisma:deploy    # prisma migrate deploy (DIRECT_URL로 연결)
 ```
 
 - `migrate deploy`는 아직 적용하지 않은 마이그레이션만 순서대로 적용합니다. 데이터를 지우거나 새 마이그레이션을 만들지 않으므로 Supabase(개발·운영 모두)에는 이 명령을 씁니다.
-- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions`, `monthly_budgets`, `recurring_rules`, `recurring_skips` 테이블과 `_prisma_migrations` 테이블이 보입니다.
-- 여섯 테이블 모두 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
+- 적용되면 Supabase 대시보드 **Table Editor**에 `users`, `refresh_tokens`, `transactions`, `monthly_budgets`, `recurring_rules`, `recurring_skips`, `installment_plans` 테이블과 `_prisma_migrations` 테이블이 보입니다.
+- 일곱 테이블 모두 RLS(Row Level Security)를 켜 두었습니다. 서버(Prisma, `postgres` 계정)는 그대로 읽고 쓰지만, Supabase Data API(anon/authenticated 키)로는 접근할 수 없습니다. 비밀번호 해시가 외부로 새지 않게 하려는 설정이니 끄지 마세요.
 - 연결 오류가 나면 `DIRECT_URL`을 확인하세요(위의 IPv4 안내 참고).
 
 `prisma/schema.prisma`를 고쳐 **새 마이그레이션을 만들 때**만 `npm run prisma:migrate`(`prisma migrate dev`)를 씁니다. 이 명령은 DB를 초기화할 수 있으니 버리는 개발용 DB에서만 실행하세요.
@@ -140,7 +141,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일·반복 규칙 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역, 예산, 반복 규칙은 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일·반복 규칙·할부 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역, 예산, 반복 규칙, 할부는 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -249,7 +250,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 | GET    | `/api/summary/trend?month=YYYY-MM`   | 200 월별 추이             | 400 형식 오류, months가 2 ~ 12 정수가 아님            |
 | GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
 
-`Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개가 붙습니다([반복 수입/지출](#반복-수입지출) 참고). 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`입니다.
+`Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개([반복 수입/지출](#반복-수입지출) 참고)와 할부 필드 다섯 개([무이자 할부](#무이자-할부) 참고)가 붙습니다. 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`, 할부 필드는 `null` 네 개와 `isPrepaid: false`입니다.
 
 ```json
 {
@@ -262,7 +263,12 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "isRecurring": false,
   "recurringRuleId": null,
   "recurringMonth": null,
-  "isUpcoming": false
+  "isUpcoming": false,
+  "installmentPlanId": null,
+  "installmentIndex": null,
+  "installmentEndIndex": null,
+  "installmentTotalMonths": null,
+  "isPrepaid": false
 }
 ```
 
@@ -276,6 +282,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
+- 할부 회차 내역도 PATCH(금액, 날짜, 카테고리, 메모)와 DELETE(그 회차 한 건만)를 할 수 있습니다. `type`을 `income`으로 바꾸면 400입니다.
 - 목록과 요약에는 반복 규칙의 예정 항목이 함께 들어갑니다. `GET /api/transactions`, `GET /api/summary/monthly`, `GET /api/summary/trend`는 모두 아래 쿼리를 선택으로 받습니다([반복 수입/지출](#반복-수입지출) 참고).
 
   | 쿼리                      | 값              | 기본     | `false`일 때                                                                                       |
@@ -442,6 +449,121 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 - `DELETE /api/recurring/:id/occurrences/:month`: 그 달을 **건너뜁니다**. 저장해 둔 발생분이 있으면 지웁니다. 여러 번 불러도 204입니다. 건너뛴 달도 PUT으로 다시 저장할 수 있습니다.
 - 저장된 발생분을 `DELETE /api/transactions/:id`로 지우면 그 달은 건너뛴 것으로 기록되어 예정 항목으로 되살아나지 않습니다.
+
+## 무이자 할부
+
+"노트북 1,200,000원 12개월 무이자"처럼 총액을 매달 나눠 내는 지출을 저장합니다. 할부를 만들면 **회차마다 실제 지출 내역**(`transactions`)이 함께 생기므로 거래 내역, 월별 요약, 월별 추이, 예산에 그대로 들어갑니다. 모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 본인의 할부만 다룹니다. 없는 id와 남의 할부는 똑같이 404입니다.
+
+| 메서드 | 경로                           | 성공                        | 실패                                                                                    |
+| ------ | ------------------------------ | --------------------------- | --------------------------------------------------------------------------------------- |
+| GET    | `/api/installments`            | 200 목록 (아래)             | 400 today 형식 오류                                                                     |
+| POST   | `/api/installments`            | 201 `InstallmentPlan`       | 400 형식 오류, 지출이 아닌 카테고리, 개월 수 2 ~ 36 밖, 총액 < 개월 수                  |
+| POST   | `/api/installments/:id/prepay` | 200 `{ plan, transaction }` | 400 (id가 UUID가 아님 포함), 남은 회차 없음, count > 남은 회차 수, 404 없거나 남의 할부 |
+| DELETE | `/api/installments/:id`        | 204                         | 400 id가 UUID가 아님, 404 없거나 남의 할부                                              |
+
+### 만들기
+
+```json
+{
+  "category": "SHOPPING",
+  "totalAmount": 1200000,
+  "totalMonths": 12,
+  "startDate": "2026-12-10",
+  "memo": "노트북"
+}
+```
+
+- `category`: 지출 카테고리(`FOOD`, `TRANSPORT`, `SHOPPING`, `SUBSCRIPTION`, `MEDICAL`)만 받습니다.
+- `totalMonths`: 2 ~ 36 정수. `totalAmount`: 1 ~ 1,000,000,000 정수이고 `totalMonths` 이상이어야 합니다(회차마다 1원 이상). 둘 다 DB CHECK 제약도 같습니다.
+- `startDate`: 1회차 날짜 `YYYY-MM-DD`. 다음 회차는 매달 같은 날이고, 그 달에 없는 날이면 **말일로 당깁니다**(01-31 → 02-28 → 03-31).
+- `memo`: 선택, 최대 200자. 회차 내역의 메모에도 그대로 들어갑니다.
+- 회차 금액은 `floor(totalAmount / totalMonths)`이고 **나머지는 1회차에 더합니다**(100,000원 3개월 → 33,334 / 33,333 / 33,333).
+- 계획 1개와 회차 내역 `totalMonths`개를 한 DB 트랜잭션으로 만듭니다.
+
+### 거래 내역과 요약에서
+
+회차 내역은 반복 항목이 아닙니다(`isRecurring: false`). 그래서 `includeRecurringExpense=false`(고정 지출 제외)여도 **항상** 목록, `GET /api/summary/monthly`, `GET /api/summary/trend`의 지출에 들어갑니다. 거래 내역 응답에는 아래 필드가 붙습니다.
+
+| 필드                     | 일반 내역, 반복 항목 | 할부 회차 내역                                     |
+| ------------------------ | -------------------- | -------------------------------------------------- |
+| `installmentPlanId`      | `null`               | 할부 계획 id                                       |
+| `installmentIndex`       | `null`               | 회차 (1 ~ 36). 선결제로 합친 내역이면 첫 회차      |
+| `installmentEndIndex`    | `null`               | 선결제로 합친 내역의 마지막 회차. 한 회차면 `null` |
+| `installmentTotalMonths` | `null`               | 계획의 총 개월 수                                  |
+| `isPrepaid`              | `false`              | 선결제한 회차면 `true`                             |
+
+- 회차 내역은 `PATCH /api/transactions/:id`로 금액, 날짜, 카테고리, 메모를 고칠 수 있습니다. `type`을 `income`으로 바꾸면 400입니다.
+- `DELETE /api/transactions/:id`로 한 회차만 지울 수 있습니다. 계획과 다른 회차는 그대로 남습니다.
+
+### 목록
+
+`GET /api/installments?today=YYYY-MM-DD` (`today` 선택, 기본 KST 오늘)
+
+```json
+{
+  "today": "2026-12-15",
+  "summary": {
+    "activeCount": 1,
+    "completedCount": 0,
+    "thisMonthTotal": 100000,
+    "totalRemainingAmount": 1100000
+  },
+  "timeline": [
+    { "month": "2026-12", "amount": 100000 },
+    { "month": "2027-01", "amount": 100000 }
+  ],
+  "active": [
+    {
+      "id": "uuid",
+      "category": "SHOPPING",
+      "memo": "노트북",
+      "totalAmount": 1200000,
+      "totalMonths": 12,
+      "startDate": "2026-12-10",
+      "endDate": "2027-11-10",
+      "status": "active",
+      "settledAt": null,
+      "paidCount": 1,
+      "paidAmount": 100000,
+      "remainingCount": 11,
+      "remainingAmount": 1100000,
+      "nextPayment": { "id": "uuid", "index": 2, "date": "2027-01-10", "amount": 100000 },
+      "unpaidInstallments": [{ "id": "uuid", "index": 2, "date": "2027-01-10", "amount": 100000 }]
+    }
+  ],
+  "completed": []
+}
+```
+
+(`timeline`은 6개월, `unpaidInstallments`는 남은 회차 전부입니다. 예시는 줄였습니다.)
+
+- **낸 회차**: 날짜가 `today` 이전(포함)이거나 `isPrepaid: true`인 내역. **남은 회차**: 날짜가 `today` 뒤이고 선결제하지 않은 내역.
+- `paidCount`/`remainingCount`: 내역마다 덮는 회차 수(`(installmentEndIndex ?? installmentIndex) - installmentIndex + 1`)를 더합니다. `paidAmount`/`remainingAmount`는 금액 합계입니다.
+- `status`: `settled`(선결제로 완납, `settledAt` 있음) \| `matured`(남은 회차 없이 만기) \| `active`(남은 회차 있음).
+- `nextPayment`: 가장 이른 남은 회차(없으면 `null`). `unpaidInstallments`: 남은 회차 전부(회차 오름차순, 선결제 범위 미리보기용).
+- `endDate`: 연결된 내역 중 가장 늦은 날짜(내역이 없으면 `null`).
+- `active`는 다음 결제일 오름차순, `completed`(`matured` + `settled`)는 `endDate` 내림차순입니다.
+- `summary.thisMonthTotal`: `today`가 속한 달의 할부 회차 내역 합계. `summary.totalRemainingAmount`: `active` 계획의 `remainingAmount` 합계.
+- `timeline`: `today`가 속한 달부터 6개월, 달마다 할부 회차 내역 합계.
+
+### 선결제
+
+`POST /api/installments/:id/prepay`
+
+```json
+{ "count": 3, "date": "2026-12-16", "today": "2026-12-15" }
+```
+
+- 남은 회차 중 **앞에서부터** `count`개(1 이상 정수)를 `date`(기본 `today`)에 한 번에 냅니다. `today`는 기본 KST 오늘입니다.
+- `count`가 1이면 그 회차 내역의 날짜를 `date`로 바꾸고 `isPrepaid: true`로 표시합니다.
+- `count`가 2 이상이면 첫 회차 내역에 금액을 합치고(`installmentIndex` ~ `installmentEndIndex`), 나머지 회차 내역은 지웁니다.
+- 남은 회차가 없으면 400, `count`가 남은 회차 수보다 크면 400입니다.
+- 남은 회차를 모두 내면 계획에 `settledAt`이 기록되고 `status`가 `settled`가 됩니다.
+- 응답은 `{ "plan": <선결제 뒤 계획 요약>, "transaction": <선결제 내역> }`입니다.
+
+### 삭제
+
+`DELETE /api/installments/:id`는 계획과 **모든 회차 내역**(이미 낸 회차 포함)을 함께 지웁니다(DB `ON DELETE CASCADE`).
 
 ## 월 예산
 

@@ -49,4 +49,44 @@ export class TransactionResponseDto {
     description: '아직 저장되지 않은 반복 예정 항목 중 날짜가 오늘(today) 뒤인 것만 true',
   })
   isUpcoming!: boolean;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'uuid',
+    example: null,
+    description:
+      '무이자 할부 회차 내역이면 그 할부 계획 id (/api/installments). 일반 내역과 반복 항목은 null',
+  })
+  installmentPlanId!: string | null;
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    example: null,
+    description: '할부 회차 (1 ~ 36). 선결제로 여러 회차를 합친 내역이면 첫 회차',
+  })
+  installmentIndex!: number | null;
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    example: null,
+    description: '선결제로 여러 회차를 합친 내역의 마지막 회차. 한 회차짜리면 null',
+  })
+  installmentEndIndex!: number | null;
+
+  @ApiProperty({
+    type: 'integer',
+    nullable: true,
+    example: null,
+    description: '할부 계획의 총 개월 수 (2 ~ 36). 일반 내역과 반복 항목은 null',
+  })
+  installmentTotalMonths!: number | null;
+
+  @ApiProperty({
+    example: false,
+    description: '선결제로 미리 낸 할부 회차면 true. 일반 내역과 반복 항목은 false',
+  })
+  isPrepaid!: boolean;
 }

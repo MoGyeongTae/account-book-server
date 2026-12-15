@@ -169,6 +169,12 @@ describe('거래 내역, 월별 요약, 카테고리 (e2e)', () => {
         recurringRuleId: null,
         recurringMonth: null,
         isUpcoming: false,
+        // 할부 기능으로 추가된 필드. 직접 만든 내역은 항상 아래 값입니다.
+        installmentPlanId: null,
+        installmentIndex: null,
+        installmentEndIndex: null,
+        installmentTotalMonths: null,
+        isPrepaid: false,
       });
     });
 

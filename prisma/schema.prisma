@@ -21,10 +21,11 @@ model User {
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  refreshTokens  RefreshToken[]
-  transactions   Transaction[]
-  monthlyBudgets MonthlyBudget[]
-  recurringRules RecurringRule[]
+  refreshTokens    RefreshToken[]
+  transactions     Transaction[]
+  monthlyBudgets   MonthlyBudget[]
+  recurringRules   RecurringRule[]
+  installmentPlans InstallmentPlan[]
 
   @@map("users")
 }
@@ -74,27 +75,37 @@ enum TransactionCategory {
 
 /// 거래 내역. type과 category 조합은 서버에서 검증합니다.
 model Transaction {
-  id              String              @id @default(uuid()) @db.Uuid
-  userId          String              @map("user_id") @db.Uuid
-  type            TransactionType
+  id                  String              @id @default(uuid()) @db.Uuid
+  userId              String              @map("user_id") @db.Uuid
+  type                TransactionType
   /// 날짜만 저장합니다. 서버는 YYYY-MM-DD를 UTC 자정 Date로 바꿔 주고받습니다.
-  date            DateTime            @db.Date
-  category        TransactionCategory
+  date                DateTime            @db.Date
+  category            TransactionCategory
   /// 원 단위 양의 정수 (1 ~ 1,000,000,000)
-  amount          Int
-  memo            String              @default("") @db.VarChar(200)
-  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  amount              Int
+  memo                String              @default("") @db.VarChar(200)
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
   /// 반복 규칙의 한 달 발생분을 수정해서 저장한 내역이면 그 규칙 id. 규칙을 지우면 null이 되고 내역은 남습니다.
-  recurringRuleId String?             @map("recurring_rule_id") @db.Uuid
+  recurringRuleId     String?             @map("recurring_rule_id") @db.Uuid
   /// 반복 규칙의 어느 달 발생분인지 ("YYYY-MM")
-  recurringMonth  String?             @map("recurring_month") @db.VarChar(7)
+  recurringMonth      String?             @map("recurring_month") @db.VarChar(7)
+  /// 무이자 할부 계획의 한 회차(또는 선결제로 합친 여러 회차)이면 그 계획 id. 계획을 지우면 함께 지워집니다.
+  installmentPlanId   String?             @map("installment_plan_id") @db.Uuid
+  /// 할부 회차 (1 ~ 36). 선결제로 여러 회차를 합쳤으면 첫 회차입니다.
+  installmentIndex    Int?                @map("installment_index")
+  /// 선결제로 여러 회차를 합쳤을 때 마지막 회차 (1 ~ 36). 한 회차면 null입니다.
+  installmentEndIndex Int?                @map("installment_end_index")
+  /// 선결제로 미리 낸 회차이면 true
+  isPrepaid           Boolean             @default(false) @map("is_prepaid")
 
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  recurringRule RecurringRule? @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recurringRule   RecurringRule?   @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  installmentPlan InstallmentPlan? @relation(fields: [installmentPlanId], references: [id], onDelete: Cascade)
 
   @@unique([recurringRuleId, recurringMonth])
   @@index([userId, date])
+  @@index([installmentPlanId])
   @@map("transactions")
 }
 
@@ -156,4 +167,30 @@ model RecurringSkip {
 
   @@unique([ruleId, month])
   @@map("recurring_skips")
+}
+
+/// 무이자 할부 계획. 회차마다 실제 지출 내역(transactions)을 만들어 두므로 합계, 예산, 통계에 항상 들어갑니다.
+/// 범위 제약(금액, 개월 수)은 DB CHECK 제약으로도 지킵니다.
+model InstallmentPlan {
+  id          String              @id @default(uuid()) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  /// 지출 카테고리만 받습니다(서버 검증).
+  category    TransactionCategory
+  /// 원 단위 총액 (1 ~ 1,000,000,000)
+  totalAmount Int                 @map("total_amount")
+  /// 할부 개월 수 (2 ~ 36)
+  totalMonths Int                 @map("total_months")
+  /// 1회차 날짜. 다음 회차는 매달 같은 날(그 달에 없으면 말일)입니다.
+  startDate   DateTime            @map("start_date") @db.Date
+  memo        String              @default("") @db.VarChar(200)
+  /// 선결제로 남은 회차를 모두 낸 시각. null이면 아직 다 내지 않았거나 만기로 끝난 것입니다.
+  settledAt   DateTime?           @map("settled_at") @db.Timestamptz(3)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId])
+  @@map("installment_plans")
 }
