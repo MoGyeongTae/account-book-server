@@ -1,4 +1,10 @@
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  CATEGORY_FIXTURES,
+  findManyCategoriesMock,
+  summaryCategoryOf,
+  withCategory,
+} from '../categories/category.fixtures';
 import { PrismaService } from '../prisma/prisma.service';
 import { SummaryService, trendStats } from './summary.service';
 
@@ -19,6 +25,7 @@ describe('SummaryService.trend', () => {
       skipFindMany: jest.fn().mockResolvedValue([]),
       budgetFindFirst: jest.fn().mockResolvedValue(null),
       budgetFindMany: jest.fn().mockResolvedValue([]),
+      categoryFindMany: findManyCategoriesMock(),
     };
     service = new SummaryService({
       user: { findUnique: mocks.userFindUnique },
@@ -26,6 +33,7 @@ describe('SummaryService.trend', () => {
       recurringRule: { findMany: mocks.ruleFindMany },
       recurringSkip: { findMany: mocks.skipFindMany },
       monthlyBudget: { findFirst: mocks.budgetFindFirst, findMany: mocks.budgetFindMany },
+      category: { findMany: mocks.categoryFindMany },
     } as unknown as PrismaService);
   });
 
@@ -48,7 +56,7 @@ describe('SummaryService.trend', () => {
     expect(result.items[5].period).toEqual({ from: '2026-12-01', to: '2026-12-31' });
     expect(mocks.groupBy).toHaveBeenCalledTimes(1);
     expect(mocks.groupBy).toHaveBeenCalledWith({
-      by: ['date', 'type', 'category'],
+      by: ['date', 'type', 'categoryId'],
       where: { userId: USER_ID, date: { gte: day('2026-07-01'), lte: day('2026-12-31') } },
       _sum: { amount: true },
     });
@@ -92,17 +100,37 @@ describe('SummaryService.trend', () => {
     jest.clearAllMocks();
     await service.trend(USER_ID, '2026-12', 12);
     expect(totalCalls()).toBe(forTwo);
-    // 사용자 1, GROUP BY 1, 규칙 1, 저장된 발생분 1, 건너뛰기 1, 예산 2
-    expect(forTwo).toBe(7);
+    // 사용자 1, GROUP BY 1, 규칙 1, 저장된 발생분 1, 건너뛰기 1, 예산 2, 카테고리 1
+    expect(forTwo).toBe(8);
   });
 
   it('예산 시작일 25면 각 달 기간이 전달 25일 ~ 그 달 24일이고 날짜로 달을 나눈다', async () => {
     mocks.userFindUnique.mockResolvedValue({ budgetCycleStartDay: 25 });
     mocks.groupBy.mockResolvedValue([
-      { date: day('2026-11-24'), type: 'expense', category: 'FOOD', _sum: { amount: 1000 } },
-      { date: day('2026-11-25'), type: 'expense', category: 'FOOD', _sum: { amount: 2000 } },
-      { date: day('2026-11-30'), type: 'expense', category: 'FOOD', _sum: { amount: 500 } },
-      { date: day('2026-12-24'), type: 'income', category: 'SALARY', _sum: { amount: 9000 } },
+      {
+        date: day('2026-11-24'),
+        type: 'expense',
+        categoryId: CATEGORY_FIXTURES.FOOD.id,
+        _sum: { amount: 1000 },
+      },
+      {
+        date: day('2026-11-25'),
+        type: 'expense',
+        categoryId: CATEGORY_FIXTURES.FOOD.id,
+        _sum: { amount: 2000 },
+      },
+      {
+        date: day('2026-11-30'),
+        type: 'expense',
+        categoryId: CATEGORY_FIXTURES.FOOD.id,
+        _sum: { amount: 500 },
+      },
+      {
+        date: day('2026-12-24'),
+        type: 'income',
+        categoryId: CATEGORY_FIXTURES.SALARY.id,
+        _sum: { amount: 9000 },
+      },
     ]);
 
     const result = await service.trend(USER_ID, '2026-12', 2);
@@ -119,7 +147,7 @@ describe('SummaryService.trend', () => {
         expenseTotal: 1000,
         balance: -1000,
         budgetAmount: null,
-        byCategory: [{ type: 'expense', category: 'FOOD', total: 1000 }],
+        byCategory: [{ type: 'expense', ...summaryCategoryOf('FOOD'), total: 1000 }],
       },
       {
         month: '2026-12',
@@ -129,8 +157,8 @@ describe('SummaryService.trend', () => {
         balance: 6500,
         budgetAmount: null,
         byCategory: [
-          { type: 'income', category: 'SALARY', total: 9000 },
-          { type: 'expense', category: 'FOOD', total: 2500 },
+          { type: 'income', ...summaryCategoryOf('SALARY'), total: 9000 },
+          { type: 'expense', ...summaryCategoryOf('FOOD'), total: 2500 },
         ],
       },
     ]);
@@ -140,7 +168,7 @@ describe('SummaryService.trend', () => {
     return {
       id: RULE_ID,
       type: 'expense',
-      category: 'SUBSCRIPTION',
+      ...withCategory('SUBSCRIPTION'),
       amount: 43000,
       memo: '인터넷',
       dayOfMonth: 21,
@@ -159,7 +187,7 @@ describe('SummaryService.trend', () => {
         rule({
           id: '44444444-4444-4444-8444-444444444444',
           type: 'income',
-          category: 'SALARY',
+          ...withCategory('SALARY'),
           amount: 1_000_000,
           dayOfMonth: 10,
         }),
@@ -172,7 +200,7 @@ describe('SummaryService.trend', () => {
         {
           date: day('2026-11-21'),
           type: 'expense',
-          category: 'SUBSCRIPTION',
+          categoryId: CATEGORY_FIXTURES.SUBSCRIPTION.id,
           _sum: { amount: 40000 },
         },
       ]);
@@ -237,7 +265,7 @@ describe('SummaryService.trend', () => {
         (date, index) => ({
           date: day(date),
           type: 'expense',
-          category: 'FOOD',
+          categoryId: CATEGORY_FIXTURES.FOOD.id,
           _sum: { amount: [40000, 60000, 30000, 30001, 10000, 10000][index] },
         }),
       ),

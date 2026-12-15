@@ -1,3 +1,4 @@
+import { withCategory } from '../categories/category.fixtures';
 import { filterProjectedOccurrences, storedRecurringExclusion } from './recurring-filter';
 import { ProjectedOccurrence } from './recurring-projection';
 
@@ -13,7 +14,7 @@ function occurrence(
     month: date.slice(0, 7),
     type,
     date,
-    category: type === 'income' ? 'SALARY' : 'SUBSCRIPTION',
+    ...withCategory(type === 'income' ? 'SALARY' : 'SUBSCRIPTION'),
     amount: 1000,
     memo: '',
     createdAt: new Date('2026-01-01T00:00:00Z'),

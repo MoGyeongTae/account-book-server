@@ -1,8 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
-import { EXPENSE_CATEGORIES } from '../../categories/categories.constants';
+import { IsInt, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { IsDateOnly } from '../../common/date-only.validators';
 import { trimString } from '../../transactions/dto/create-transaction.dto';
 import { MEMO_MAX_LENGTH, MESSAGES } from '../../transactions/transactions.constants';
@@ -17,12 +15,11 @@ import {
 /** 무이자 할부 생성 요청 본문. totalAmount >= totalMonths는 서비스에서 검사합니다. */
 export class CreateInstallmentDto {
   @ApiProperty({
-    enum: EXPENSE_CATEGORIES,
-    example: TransactionCategory.SHOPPING,
-    description: '지출 카테고리만 받습니다',
+    format: 'uuid',
+    description: '내 지출(expense) 카테고리 id (GET /api/categories). 수입 카테고리면 400',
   })
-  @IsIn(EXPENSE_CATEGORIES, { message: INSTALLMENT_MESSAGES.category })
-  category!: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId!: string;
 
   @ApiProperty({
     type: 'integer',

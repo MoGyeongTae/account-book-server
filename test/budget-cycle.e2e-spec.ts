@@ -7,6 +7,12 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { BUDGET_MESSAGES } from '../src/budgets/budgets.constants';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  CategoryTotalBody,
+  legacySummary,
+  registerCategories,
+  withCategoryId,
+} from './helpers/categories';
 
 interface Period {
   from: string;
@@ -58,7 +64,9 @@ describe('예산 시작일과 예산 기간 (e2e)', () => {
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
       .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
   async function summary(token: string, month: string): Promise<SummaryBody> {
@@ -67,7 +75,8 @@ describe('예산 시작일과 예산 기간 (e2e)', () => {
       .query({ month })
       .set(auth(token))
       .expect(200);
-    return res.body as SummaryBody;
+    // byCategory를 옛 코드 모양({ type, category, total })으로 바꿔 비교합니다.
+    return legacySummary(res.body as { byCategory: CategoryTotalBody[] }) as unknown as SummaryBody;
   }
 
   async function getBudget(token: string, month: string): Promise<BudgetBody> {
@@ -141,7 +150,11 @@ describe('예산 시작일과 예산 기간 (e2e)', () => {
     [tokenA, tokenB] = await Promise.all(emails.map(signup));
     for (const token of [tokenA, tokenB]) {
       for (const input of inputs) {
-        await http().post('/api/transactions').set(auth(token)).send(input).expect(201);
+        await http()
+          .post('/api/transactions')
+          .set(auth(token))
+          .send(withCategoryId(token, input))
+          .expect(201);
       }
     }
   });

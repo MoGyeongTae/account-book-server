@@ -1,17 +1,18 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { TRANSACTION_TYPES } from '../../categories/categories.constants';
 import { IsMonth } from '../../common/date-only.validators';
 import { trimString } from '../../transactions/dto/create-transaction.dto';
 import {
@@ -24,7 +25,7 @@ import { DAY_OF_MONTH_MAX, DAY_OF_MONTH_MIN, RECURRING_MESSAGES } from '../recur
 
 /**
  * 반복 규칙 생성 요청 본문.
- * type과 category 조합, endMonth >= startMonth는 서비스에서 검사합니다(PATCH와 같은 규칙).
+ * categoryId가 type과 같은 유형의 내 카테고리인지, endMonth >= startMonth는 서비스에서 검사합니다(PATCH와 같은 규칙).
  */
 export class CreateRecurringRuleDto {
   @ApiProperty({ enum: TRANSACTION_TYPES, example: TransactionType.income })
@@ -32,12 +33,11 @@ export class CreateRecurringRuleDto {
   type!: TransactionType;
 
   @ApiProperty({
-    enum: ALL_CATEGORIES,
-    example: TransactionCategory.SALARY,
-    description: 'type에 맞는 카테고리 (GET /api/categories 참고)',
+    format: 'uuid',
+    description: 'type과 같은 유형의 내 카테고리 id (GET /api/categories). 아니면 400',
   })
-  @IsIn(ALL_CATEGORIES, { message: MESSAGES.category })
-  category!: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId!: string;
 
   @ApiProperty({
     type: 'integer',

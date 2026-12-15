@@ -1,8 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { IsIn, IsInt, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { TRANSACTION_TYPES } from '../../categories/categories.constants';
 import { IsDateOnly } from '../../common/date-only.validators';
 import { AMOUNT_MAX, AMOUNT_MIN, MEMO_MAX_LENGTH, MESSAGES } from '../transactions.constants';
 
@@ -12,7 +12,7 @@ export const trimString = ({ value }: { value: unknown }): unknown =>
 
 /**
  * 생성 요청 본문. 프론트 TransactionInput과 같은 모양입니다.
- * type과 category 조합은 서비스에서 검사합니다(PATCH와 같은 규칙).
+ * categoryId가 내 카테고리이고 type과 맞는지는 서비스에서 검사합니다(PATCH와 같은 규칙).
  */
 export class CreateTransactionDto {
   @ApiProperty({ enum: TRANSACTION_TYPES, example: TransactionType.expense })
@@ -24,12 +24,11 @@ export class CreateTransactionDto {
   date!: string;
 
   @ApiProperty({
-    enum: ALL_CATEGORIES,
-    example: TransactionCategory.FOOD,
-    description: 'type에 맞는 카테고리 (GET /api/categories 참고)',
+    format: 'uuid',
+    description: 'type과 같은 유형의 내 카테고리 id (GET /api/categories). 아니면 400',
   })
-  @IsIn(ALL_CATEGORIES, { message: MESSAGES.category })
-  category!: TransactionCategory;
+  @IsUUID('all', { message: MESSAGES.categoryId })
+  categoryId!: string;
 
   @ApiProperty({
     type: 'integer',

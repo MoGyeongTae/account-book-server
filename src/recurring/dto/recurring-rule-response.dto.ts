@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TransactionCategory, TransactionType } from '@prisma/client';
-import { ALL_CATEGORIES, TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { TransactionType } from '@prisma/client';
+import { TRANSACTION_TYPES } from '../../categories/categories.constants';
+import { CategoryRefDto } from '../../categories/dto/category-ref.dto';
 
 export class RecurringRuleResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -9,8 +10,11 @@ export class RecurringRuleResponseDto {
   @ApiProperty({ enum: TRANSACTION_TYPES })
   type!: TransactionType;
 
-  @ApiProperty({ enum: ALL_CATEGORIES })
-  category!: TransactionCategory;
+  @ApiProperty({ format: 'uuid', description: '카테고리 id (category.id와 같음)' })
+  categoryId!: string;
+
+  @ApiProperty({ type: CategoryRefDto, description: '카테고리 이름과 색' })
+  category!: CategoryRefDto;
 
   @ApiProperty({ example: 1200000, description: '원 단위 정수' })
   amount!: number;

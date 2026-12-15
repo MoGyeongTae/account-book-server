@@ -7,6 +7,12 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MESSAGES } from '../src/transactions/transactions.constants';
+import {
+  CategoryTotalBody,
+  legacySummary,
+  registerCategories,
+  withCategoryId,
+} from './helpers/categories';
 
 interface CategoryTotal {
   type: string;
@@ -81,11 +87,17 @@ describe('월별 추이 GET /api/summary/trend (e2e)', () => {
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
       .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
   async function createRule(token: string, input: object): Promise<string> {
-    const res = await http().post('/api/recurring').set(auth(token)).send(input).expect(201);
+    const res = await http()
+      .post('/api/recurring')
+      .set(auth(token))
+      .send(withCategoryId(token, input))
+      .expect(201);
     return (res.body as { id: string }).id;
   }
 
@@ -99,7 +111,7 @@ describe('월별 추이 GET /api/summary/trend (e2e)', () => {
     await http()
       .post('/api/transactions')
       .set(auth(token))
-      .send({ type, date, category, amount })
+      .send(withCategoryId(token, { type, date, category, amount }))
       .expect(201);
   }
 
@@ -109,12 +121,17 @@ describe('월별 추이 GET /api/summary/trend (e2e)', () => {
 
   async function trend(token: string, query: Query): Promise<TrendBody> {
     const res = await http().get('/api/summary/trend').query(query).set(auth(token)).expect(200);
-    return res.body as TrendBody;
+    // byCategory를 옛 코드 모양({ type, category, total })으로 바꿔 비교합니다.
+    const body = res.body as { items: { byCategory: CategoryTotalBody[] }[] };
+    return {
+      ...body,
+      items: body.items.map((item) => legacySummary(item)),
+    } as unknown as TrendBody;
   }
 
   async function monthly(token: string, query: Query): Promise<SummaryBody> {
     const res = await http().get('/api/summary/monthly').query(query).set(auth(token)).expect(200);
-    return res.body as SummaryBody;
+    return legacySummary(res.body as { byCategory: CategoryTotalBody[] }) as unknown as SummaryBody;
   }
 
   /** 추이의 모든 달이 같은 필터의 월별 요약과 정확히 같은지 확인합니다. */

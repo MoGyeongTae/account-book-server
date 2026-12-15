@@ -6,6 +6,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { legacyResponse, registerCategories, withCategoryId } from './helpers/categories';
 import { MESSAGES } from '../src/transactions/transactions.constants';
 
 interface RuleBody {
@@ -67,21 +68,30 @@ describe('고정 지출/고정 수입 포함 필터 (e2e)', () => {
     const res = await http()
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
-      .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+      .expect(201)
+      .expect(legacyResponse);
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
   async function createRule(token: string, input: object): Promise<RuleBody> {
     const res = await http()
       .post('/api/recurring')
       .set(auth(token))
-      .send({ startMonth: '2026-01', ...input })
-      .expect(201);
+      .send(withCategoryId(token, { startMonth: '2026-01', ...input }))
+      .expect(201)
+      .expect(legacyResponse);
     return res.body as RuleBody;
   }
 
   async function createTransaction(token: string, input: object): Promise<TransactionBody> {
-    const res = await http().post('/api/transactions').set(auth(token)).send(input).expect(201);
+    const res = await http()
+      .post('/api/transactions')
+      .set(auth(token))
+      .send(withCategoryId(token, input))
+      .expect(201)
+      .expect(legacyResponse);
     return res.body as TransactionBody;
   }
 
@@ -89,18 +99,29 @@ describe('고정 지출/고정 수입 포함 필터 (e2e)', () => {
     const res = await http()
       .put(`/api/recurring/${ruleId}/occurrences/${month}`)
       .set(auth(token))
-      .send(body)
-      .expect(200);
+      .send(withCategoryId(token, body))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as TransactionBody;
   }
 
   async function list(token: string, query: Record<string, string>): Promise<TransactionBody[]> {
-    const res = await http().get('/api/transactions').query(query).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/transactions')
+      .query(query)
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as TransactionBody[];
   }
 
   async function summary(token: string, query: Record<string, string>): Promise<SummaryBody> {
-    const res = await http().get('/api/summary/monthly').query(query).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/summary/monthly')
+      .query(query)
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as SummaryBody;
   }
 
@@ -220,8 +241,9 @@ describe('고정 지출/고정 수입 포함 필터 (e2e)', () => {
     await http()
       .put('/api/budgets/settings')
       .set(auth(tokenB))
-      .send({ cycleStartDay: 25 })
-      .expect(200);
+      .send(withCategoryId(tokenB, { cycleStartDay: 25 }))
+      .expect(200)
+      .expect(legacyResponse);
     await createRule(tokenB, {
       type: 'income',
       category: 'SALARY',

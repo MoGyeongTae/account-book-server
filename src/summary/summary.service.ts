@@ -25,7 +25,7 @@ import {
   TrendStatsDto,
   TrendSummaryResponseDto,
 } from './dto/trend-summary-response.dto';
-import { AmountEntry, summarizeCategories } from './summary-aggregation';
+import { AmountEntry, CategoryInfo, summarizeCategories } from './summary-aggregation';
 import { TREND_MONTHS_DEFAULT } from './summary.constants';
 
 /** includeUpcoming, includeRecurringExpense, includeRecurringIncome은 모두 기본 true이고 AND로 겹칩니다. */
@@ -60,9 +60,9 @@ export class SummaryService {
       ...storedRecurringExclusion(options),
     };
 
-    const [categoryGroups, dateGroups, projected] = await Promise.all([
+    const [categoryGroups, dateGroups, projected, categories] = await Promise.all([
       this.prisma.transaction.groupBy({
-        by: ['type', 'category'],
+        by: ['type', 'categoryId'],
         where,
         _sum: { amount: true },
       }),
@@ -75,17 +75,21 @@ export class SummaryService {
         ...period,
         today: options.today ?? todayInSeoul(),
       }),
+      this.loadCategories(userId),
     ]);
 
     const virtual = filterProjectedOccurrences(projected, options);
-    const totals = summarizeCategories([
-      ...categoryGroups.map((group) => ({
-        type: group.type,
-        category: group.category,
-        amount: group._sum.amount ?? 0,
-      })),
-      ...virtual,
-    ]);
+    const totals = summarizeCategories(
+      [
+        ...categoryGroups.map((group) => ({
+          type: group.type,
+          categoryId: group.categoryId,
+          amount: group._sum.amount ?? 0,
+        })),
+        ...virtual,
+      ],
+      categories,
+    );
 
     const dates = new Map<string, DateTotalDto>();
     for (const group of dateGroups) {
@@ -115,7 +119,7 @@ export class SummaryService {
    * 각 달의 기간, 합계, byCategory는 같은 조건의 monthly()와 같습니다(같은 필터와 summarizeCategories를 씁니다).
    * 달마다 쿼리하지 않고 첫 달 기간 시작 ~ 마지막 달 기간 끝을 한 번에 읽어 메모리에서 달별로 나눕니다.
    * 예산 기간은 서로 겹치지 않고 이어지므로 날짜 하나는 정확히 한 달에 들어갑니다.
-   * 쿼리 수는 months와 관계없이 고정입니다: 사용자 1, 내역 GROUP BY 1, 예산 2, 반복 규칙 1(규칙이 있으면 +2).
+   * 쿼리 수는 months와 관계없이 고정입니다: 사용자 1, 내역 GROUP BY 1, 예산 2, 카테고리 1, 반복 규칙 1(규칙이 있으면 +2).
    */
   async trend(
     userId: string,
@@ -132,9 +136,9 @@ export class SummaryService {
     const periods = monthList.map((month) => resolveBudgetPeriod(month, cycleStartDay));
     const range: BudgetPeriod = { from: periods[0].from, to: periods[periods.length - 1].to };
 
-    const [groups, projected, budgetBefore, budgetRecords] = await Promise.all([
+    const [groups, projected, budgetBefore, budgetRecords, categories] = await Promise.all([
       this.prisma.transaction.groupBy({
-        by: ['date', 'type', 'category'],
+        by: ['date', 'type', 'categoryId'],
         where: {
           userId,
           date: { gte: parseDateOnly(range.from)!, lte: parseDateOnly(range.to)! },
@@ -155,6 +159,7 @@ export class SummaryService {
         where: { userId, month: { gte: firstMonth, lte: endMonth } },
         select: { month: true, amount: true },
       }),
+      this.loadCategories(userId),
     ]);
 
     const buckets: AmountEntry[][] = monthList.map(() => []);
@@ -165,7 +170,7 @@ export class SummaryService {
     for (const group of groups) {
       bucketOf(formatDateOnly(group.date))?.push({
         type: group.type,
-        category: group.category,
+        categoryId: group.categoryId,
         amount: group._sum.amount ?? 0,
       });
     }
@@ -177,6 +182,7 @@ export class SummaryService {
     const items: TrendMonthDto[] = monthList.map((month, index) => {
       const { incomeTotal, expenseTotal, balance, byCategory } = summarizeCategories(
         buckets[index],
+        categories,
       );
       return {
         month,
@@ -196,6 +202,15 @@ export class SummaryService {
       items,
       stats: trendStats(items),
     };
+  }
+
+  /** byCategory에 이름, 색, 순서를 붙이기 위한 사용자의 카테고리 (id → 정보) */
+  private async loadCategories(userId: string): Promise<Map<string, CategoryInfo>> {
+    const categories = await this.prisma.category.findMany({
+      where: { userId },
+      select: { id: true, name: true, color: true, sortOrder: true },
+    });
+    return new Map(categories.map((category) => [category.id, category]));
   }
 }
 

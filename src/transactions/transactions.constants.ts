@@ -9,7 +9,7 @@ export const MEMO_MAX_LENGTH = 200;
 
 export const MESSAGES = {
   type: "거래 유형은 'income' 또는 'expense'여야 합니다.",
-  category: '올바른 카테고리가 아닙니다.',
+  categoryId: 'categoryId는 UUID 형식이어야 합니다.',
   date: '날짜는 YYYY-MM-DD 형식의 올바른 날짜여야 합니다.',
   month: '월은 YYYY-MM 형식이어야 합니다.',
   amountInt: '금액은 정수여야 합니다.',

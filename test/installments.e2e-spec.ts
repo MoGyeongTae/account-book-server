@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { INSTALLMENT_MESSAGES } from '../src/installments/installments.constants';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { legacyResponse, registerCategories, withCategoryId } from './helpers/categories';
 import { MESSAGES } from '../src/transactions/transactions.constants';
 
 interface Payment {
@@ -101,17 +102,30 @@ describe('무이자 할부 (e2e)', () => {
     const res = await http()
       .post('/api/auth/signup')
       .send({ email, password: 'password123' })
-      .expect(201);
-    return (res.body as { accessToken: string }).accessToken;
+      .expect(201)
+      .expect(legacyResponse);
+    const token = (res.body as { accessToken: string }).accessToken;
+    await registerCategories(app.getHttpServer(), token);
+    return token;
   }
 
   async function createPlan(token: string, input: object): Promise<PlanBody> {
-    const res = await http().post('/api/installments').set(auth(token)).send(input).expect(201);
+    const res = await http()
+      .post('/api/installments')
+      .set(auth(token))
+      .send(withCategoryId(token, input))
+      .expect(201)
+      .expect(legacyResponse);
     return res.body as PlanBody;
   }
 
   async function listPlans(token: string, today = TODAY): Promise<ListBody> {
-    const res = await http().get('/api/installments').query({ today }).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/installments')
+      .query({ today })
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as ListBody;
   }
 
@@ -121,14 +135,22 @@ describe('무이자 할부 (e2e)', () => {
   }
 
   function prepay(token: string, id: string, body: object) {
-    return http().post(`/api/installments/${id}/prepay`).set(auth(token)).send(body);
+    return http()
+      .post(`/api/installments/${id}/prepay`)
+      .set(auth(token))
+      .send(withCategoryId(token, body));
   }
 
   async function listTransactions(
     token: string,
     query: Record<string, string>,
   ): Promise<TransactionBody[]> {
-    const res = await http().get('/api/transactions').query(query).set(auth(token)).expect(200);
+    const res = await http()
+      .get('/api/transactions')
+      .query(query)
+      .set(auth(token))
+      .expect(200)
+      .expect(legacyResponse);
     return res.body as TransactionBody[];
   }
 
@@ -232,7 +254,14 @@ describe('무이자 할부 (e2e)', () => {
       const res = await http()
         .post('/api/installments')
         .set(auth(tokenA))
-        .send({ category: 'FOOD', totalAmount: 2, totalMonths: 3, startDate: '2026-12-01' })
+        .send(
+          withCategoryId(tokenA, {
+            category: 'FOOD',
+            totalAmount: 2,
+            totalMonths: 3,
+            startDate: '2026-12-01',
+          }),
+        )
         .expect(400);
       expect((res.body as ErrorBody).message).toBe(INSTALLMENT_MESSAGES.totalAmountBelowMonths);
       expect(await prisma.installmentPlan.count({ where: { user: { email: emails[0] } } })).toBe(
@@ -253,13 +282,15 @@ describe('무이자 할부 (e2e)', () => {
       const res = await http()
         .post('/api/installments')
         .set(auth(tokenA))
-        .send({
-          category: 'FOOD',
-          totalAmount: 30_000,
-          totalMonths: 3,
-          startDate: '2026-12-01',
-          ...override,
-        })
+        .send(
+          withCategoryId(tokenA, {
+            category: 'FOOD',
+            totalAmount: 30_000,
+            totalMonths: 3,
+            startDate: '2026-12-01',
+            ...override,
+          }),
+        )
         .expect(400);
       expect((res.body as ErrorBody).message).toContain(message);
     });
@@ -276,14 +307,17 @@ describe('무이자 할부 (e2e)', () => {
       await http()
         .post('/api/recurring')
         .set(auth(tokenA))
-        .send({
-          type: 'expense',
-          category: 'SUBSCRIPTION',
-          amount: 10_000,
-          dayOfMonth: 5,
-          startMonth: '2026-12',
-        })
-        .expect(201);
+        .send(
+          withCategoryId(tokenA, {
+            type: 'expense',
+            category: 'SUBSCRIPTION',
+            amount: 10_000,
+            dayOfMonth: 5,
+            startMonth: '2026-12',
+          }),
+        )
+        .expect(201)
+        .expect(legacyResponse);
     });
 
     it('GET /api/transactions에 할부 필드가 들어간다', async () => {
@@ -328,14 +362,16 @@ describe('무이자 할부 (e2e)', () => {
         .get('/api/summary/monthly')
         .query({ month: '2026-12', today: TODAY })
         .set(auth(tokenA))
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       expect((all.body as { expenseTotal: number }).expenseTotal).toBe(143_333);
 
       const res = await http()
         .get('/api/summary/monthly')
         .query({ month: '2026-12', today: TODAY, includeRecurringExpense: 'false' })
         .set(auth(tokenA))
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       const body = res.body as {
         expenseTotal: number;
         byCategory: { type: string; category: string; total: number }[];
@@ -354,7 +390,8 @@ describe('무이자 할부 (e2e)', () => {
         .get('/api/summary/trend')
         .query({ month: '2027-01', months: '2', today: TODAY, includeRecurringExpense: 'false' })
         .set(auth(tokenA))
-        .expect(200);
+        .expect(200)
+        .expect(legacyResponse);
       const body = res.body as { items: { month: string; expenseTotal: number }[] };
       // 2027-01: 노트북 100,000 + 휴대폰 33,333 + 병원 30,000
       expect(body.items.map((item) => [item.month, item.expenseTotal])).toEqual([
@@ -435,7 +472,9 @@ describe('무이자 할부 (e2e)', () => {
 
   describe('선결제', () => {
     it('1회차분: 다음 회차의 날짜를 오늘로 바꾸고 isPrepaid: true', async () => {
-      const res = await prepay(tokenA, laptop.id, { count: 1, today: TODAY }).expect(200);
+      const res = await prepay(tokenA, laptop.id, { count: 1, today: TODAY })
+        .expect(200)
+        .expect(legacyResponse);
       const body = res.body as PrepayBody;
 
       expect(body.transaction).toMatchObject({
@@ -468,7 +507,9 @@ describe('무이자 할부 (e2e)', () => {
         count: 3,
         date: '2026-12-16',
         today: TODAY,
-      }).expect(200);
+      })
+        .expect(200)
+        .expect(legacyResponse);
       const body = res.body as PrepayBody;
 
       expect(body.transaction).toMatchObject({
@@ -516,7 +557,9 @@ describe('무이자 할부 (e2e)', () => {
     });
 
     it('남은 회차를 모두 내면 settled가 되고 completed로 옮겨진다', async () => {
-      const res = await prepay(tokenA, laptop.id, { count: 7, today: TODAY }).expect(200);
+      const res = await prepay(tokenA, laptop.id, { count: 7, today: TODAY })
+        .expect(200)
+        .expect(legacyResponse);
       const body = res.body as PrepayBody;
 
       expect(body.transaction).toMatchObject({
@@ -575,8 +618,16 @@ describe('무이자 할부 (e2e)', () => {
       const res = await http()
         .patch(`/api/transactions/${row.id}`)
         .set(auth(tokenA))
-        .send({ amount: 31_000, date: '2027-02-27', category: 'SHOPPING', memo: '치과' })
-        .expect(200);
+        .send(
+          withCategoryId(tokenA, {
+            amount: 31_000,
+            date: '2027-02-27',
+            category: 'SHOPPING',
+            memo: '치과',
+          }),
+        )
+        .expect(200)
+        .expect(legacyResponse);
       expect(res.body).toMatchObject({
         amount: 31_000,
         date: '2027-02-27',
@@ -594,7 +645,7 @@ describe('무이자 할부 (e2e)', () => {
       const res = await http()
         .patch(`/api/transactions/${row.id}`)
         .set(auth(tokenA))
-        .send({ type: 'income', category: 'REFUND' })
+        .send(withCategoryId(tokenA, { type: 'income', category: 'REFUND' }))
         .expect(400);
       expect((res.body as ErrorBody).message).toBe(MESSAGES.installmentType);
       expect((await clinicRow(1)).type).toBe('expense');
@@ -633,7 +684,7 @@ describe('무이자 할부 (e2e)', () => {
       await http()
         .patch(`/api/transactions/${row.id}`)
         .set(auth(tokenB))
-        .send({ amount: 1 })
+        .send(withCategoryId(tokenB, { amount: 1 }))
         .expect(404);
       await http().delete(`/api/transactions/${row.id}`).set(auth(tokenB)).expect(404);
 

@@ -1,14 +1,15 @@
-import { RecurringRule, TransactionCategory, TransactionType } from '@prisma/client';
+import { RecurringRule, TransactionType } from '@prisma/client';
+import { CATEGORY_REF_INCLUDE, CategoryRef } from '../categories/category-ref';
 import { clampDayOfMonth, monthOfDate, monthsBetween } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
 import { VIRTUAL_ID_PREFIX } from './recurring.constants';
 
-/** 예정 항목 계산에 필요한 규칙 필드 */
+/** 예정 항목 계산에 필요한 규칙 필드. 응답에 넣을 카테고리(이름, 색)를 함께 읽어 옵니다. */
 export type ProjectableRule = Pick<
   RecurringRule,
   | 'id'
   | 'type'
-  | 'category'
+  | 'categoryId'
   | 'amount'
   | 'memo'
   | 'dayOfMonth'
@@ -16,7 +17,7 @@ export type ProjectableRule = Pick<
   | 'endMonth'
   | 'isActive'
   | 'createdAt'
->;
+> & { category: CategoryRef };
 
 /** 아직 저장되지 않은(수정하지도 건너뛰지도 않은) 반복 규칙의 한 달 발생분 */
 export interface ProjectedOccurrence {
@@ -28,7 +29,8 @@ export interface ProjectedOccurrence {
   type: TransactionType;
   /** "YYYY-MM-DD" */
   date: string;
-  category: TransactionCategory;
+  categoryId: string;
+  category: CategoryRef;
   amount: number;
   memo: string;
   /** 같은 날짜 안에서 정렬할 때 쓰는 규칙 생성 시각 */
@@ -99,6 +101,7 @@ export function projectOccurrences(
         month,
         type: rule.type,
         date,
+        categoryId: rule.categoryId,
         category: rule.category,
         amount: rule.amount,
         memo: rule.memo,
@@ -135,6 +138,7 @@ export async function loadProjectedOccurrences(
       startMonth: { lte: toMonth },
       OR: [{ endMonth: null }, { endMonth: { gte: fromMonth } }],
     },
+    include: CATEGORY_REF_INCLUDE,
   });
   if (rules.length === 0) return [];
 

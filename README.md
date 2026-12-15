@@ -26,7 +26,7 @@ src/
 │   ├── guards/          # JwtAuthGuard (Bearer access JWT 검증)
 │   ├── decorators/      # @CurrentUser()
 │   └── strategies/      # passport-jwt 전략
-├── categories/          # 카테고리 상수(단일 출처), GET /api/categories
+├── categories/          # 사용자별 카테고리 CRUD(/api/categories), 기본 카테고리·색상 프리셋 상수
 ├── transactions/        # /api/transactions: 거래 내역 CRUD
 ├── summary/             # GET /api/summary/monthly: 월별 요약, GET /api/summary/trend: 월별 추이
 ├── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
@@ -235,20 +235,79 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - refresh가 500 같은 일시적 오류로 실패하면 서버는 쿠키를 지우지 않습니다. 이때는 로그아웃시키지 말고 잠시 뒤 다시 시도해도 됩니다.
 - `SameSite=Lax` 쿠키라서 프론트와 API가 **같은 사이트**여야 합니다. 로컬의 `localhost:3000` ↔ `localhost:4000`은 같은 사이트입니다. 배포할 때는 `app.example.com`과 `api.example.com`처럼 같은 등록 도메인 아래에 두세요. 서로 다른 도메인(예: `*.vercel.app`과 `*.onrender.com`)이면 쿠키가 전송되지 않습니다.
 
+## 카테고리
+
+수입/지출 카테고리는 **사용자마다** 따로 가집니다. 가입하면 기본 카테고리 10개가 사용자 생성과 같은 DB 트랜잭션 안에서 만들어집니다. 모든 API에 `Authorization: Bearer <accessToken>`이 필요하고, 다른 사람의 카테고리나 없는 id는 404입니다.
+
+| 메서드 | 경로                                               | 성공             | 실패                                                                                    |
+| ------ | -------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- |
+| GET    | `/api/categories`                                  | 200 `Categories` |                                                                                         |
+| POST   | `/api/categories`                                  | 201 `Category`   | 400 형식 오류, 그 유형이 이미 10개, 409 같은 유형에 같은 이름                           |
+| PATCH  | `/api/categories/reorder`                          | 200 `Categories` | 400 형식 오류, id 집합이 그 유형의 내 카테고리와 다름                                   |
+| PATCH  | `/api/categories/:id`                              | 200 `Category`   | 400 형식 오류(`type`을 보내면 400), 404 없거나 남의 카테고리, 409 같은 유형에 같은 이름 |
+| DELETE | `/api/categories/:id?replacementCategoryId=<uuid>` | 204              | 400 마지막 1개, 쓰는 항목이 있는데 대체 없음, 대체가 잘못됨, 404 없거나 남의 카테고리   |
+
+```json
+{
+  "income": [
+    {
+      "id": "uuid",
+      "type": "income",
+      "name": "급여",
+      "color": "teal",
+      "sortOrder": 0,
+      "usageCount": { "transactions": 12, "recurringRules": 1, "installments": 0, "total": 13 }
+    }
+  ],
+  "expense": [],
+  "limits": { "min": 1, "max": 10 },
+  "colorPresets": [
+    "coral",
+    "amber",
+    "steel",
+    "sage",
+    "plum",
+    "rose",
+    "ochre",
+    "indigo",
+    "teal",
+    "slate"
+  ]
+}
+```
+
+- 유형(`income`/`expense`)마다 **1 ~ 10개**입니다. 11번째를 만들면 400, 마지막 1개를 지우면 400입니다.
+- `name`: 앞뒤 공백을 지우고 1 ~ 12자(글자 수). 같은 사용자·같은 유형 안에서 겹치면 409입니다(다른 유형이면 같은 이름 가능).
+- `color`: 프리셋 키 10개 중 하나. POST에서 빼면 그 유형에서 아직 안 쓴 프리셋을 위 순서대로 골라 줍니다. 실제 색은 프론트가 키마다 정합니다.
+- 목록은 유형마다 `sortOrder` 오름차순(같으면 만든 순서)입니다. 새 카테고리는 맨 뒤(`최댓값 + 1`)에 붙습니다.
+- `usageCount`: 이 카테고리를 쓰는 거래 내역(할부 회차, 수정해서 저장한 반복 발생분 포함), 반복 규칙, 할부 계획 수입니다.
+- `PATCH /api/categories/:id`는 `name`, `color`만 바꿉니다. 유형은 바꿀 수 없습니다.
+- `PATCH /api/categories/reorder` 본문은 `{ "type": "expense", "orderedIds": ["uuid", ...] }`입니다. 그 유형의 내 카테고리 id를 **빠짐없이 한 번씩** 보내야 하고(아니면 400), 앞에서부터 `sortOrder` 0, 1, ...이 됩니다. GET과 같은 전체 목록을 돌려줍니다.
+- `DELETE`: 거래·반복·할부는 **항상 유효한 카테고리를 가집니다**(DB `category_id NOT NULL`, FK `ON DELETE RESTRICT`). 쓰는 항목이 있으면 `replacementCategoryId`(같은 유형의 다른 내 카테고리)가 필요하고, 한 DB 트랜잭션 안에서 거래·반복·할부를 모두 그 카테고리로 옮긴 뒤 지웁니다. 쓰는 항목이 없으면 대체 없이 지울 수 있습니다.
+- 개수 제한을 지키도록 같은 사용자의 카테고리 추가·순서 변경·삭제는 사용자 행을 잠가 한 번에 하나씩 처리합니다.
+
+기본 카테고리(가입 시, 그리고 옛 고정 카테고리에서 옮긴 기존 사용자):
+
+| 유형    | sortOrder 0 | 1           | 2          | 3          | 4           |
+| ------- | ----------- | ----------- | ---------- | ---------- | ----------- |
+| expense | 식비 coral  | 교통 steel  | 쇼핑 amber | 구독 plum  | 의료 sage   |
+| income  | 급여 teal   | 부수입 sage | 이자 steel | 용돈 amber | 환급 indigo |
+
+마이그레이션 `20261216090000_custom_categories`는 기존 데이터를 잃지 않고 옮깁니다. 기존 사용자마다 위 10개를 만들고, 옛 enum 값(`FOOD`, `SALARY`, ...)을 같은 사용자의 매핑된 기본 카테고리 id로 바꾼 뒤(`FOOD`→식비, `TRANSPORT`→교통, `SHOPPING`→쇼핑, `SUBSCRIPTION`→구독, `MEDICAL`→의료, `SALARY`→급여, `SIDE_INCOME`→부수입, `INTEREST`→이자, `ALLOWANCE`→용돈, `REFUND`→환급), 옛 `category` 컬럼과 `transaction_category` enum을 지웁니다. 매핑이 없는 enum 값이 있거나 옮기지 못한 행이 하나라도 있으면 마이그레이션 전체가 중단(롤백)됩니다.
+
 ## 거래 내역
 
 모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 로그인한 사용자 본인의 데이터만 다룹니다.
 
-| 메서드 | 경로                                 | 성공                      | 실패                                                  |
-| ------ | ------------------------------------ | ------------------------- | ----------------------------------------------------- |
-| GET    | `/api/transactions?month=YYYY-MM`    | 200 `Transaction[]`       | 400 형식 오류                                         |
-| GET    | `/api/transactions?from=...&to=...`  | 200 `Transaction[]`       | 400 형식 오류, from > to, 1년 초과, month와 동시 사용 |
-| POST   | `/api/transactions`                  | 201 `Transaction`         | 400 형식 오류, type과 category 불일치                 |
-| PATCH  | `/api/transactions/:id`              | 200 `Transaction`         | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
-| DELETE | `/api/transactions/:id`              | 204                       | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
-| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약          | 400 형식 오류                                         |
-| GET    | `/api/summary/trend?month=YYYY-MM`   | 200 월별 추이             | 400 형식 오류, months가 2 ~ 12 정수가 아님            |
-| GET    | `/api/categories`                    | 200 `{ income, expense }` |                                                       |
+| 메서드 | 경로                                 | 성공                | 실패                                                  |
+| ------ | ------------------------------------ | ------------------- | ----------------------------------------------------- |
+| GET    | `/api/transactions?month=YYYY-MM`    | 200 `Transaction[]` | 400 형식 오류                                         |
+| GET    | `/api/transactions?from=...&to=...`  | 200 `Transaction[]` | 400 형식 오류, from > to, 1년 초과, month와 동시 사용 |
+| POST   | `/api/transactions`                  | 201 `Transaction`   | 400 형식 오류, 내 카테고리가 아님, 유형 불일치        |
+| PATCH  | `/api/transactions/:id`              | 200 `Transaction`   | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
+| DELETE | `/api/transactions/:id`              | 204                 | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
+| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약    | 400 형식 오류                                         |
+| GET    | `/api/summary/trend?month=YYYY-MM`   | 200 월별 추이       | 400 형식 오류, months가 2 ~ 12 정수가 아님            |
 
 `Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개([반복 수입/지출](#반복-수입지출) 참고)와 할부 필드 다섯 개([무이자 할부](#무이자-할부) 참고)가 붙습니다. 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`, 할부 필드는 `null` 네 개와 `isPrepaid: false`입니다.
 
@@ -257,7 +316,8 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "id": "uuid",
   "type": "expense",
   "date": "2026-12-10",
-  "category": "FOOD",
+  "categoryId": "uuid",
+  "category": { "id": "uuid", "name": "식비", "color": "coral" },
   "amount": 12000,
   "memo": "점심",
   "isRecurring": false,
@@ -273,13 +333,12 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 ```
 
 - `type`: `income` \| `expense`
-- `category`: type에 맞는 코드만 받습니다. 맞지 않으면(예: `income` + `FOOD`) 400입니다. PATCH에서 하나만 보내도 기존 값과 합쳐서 검사합니다.
-  - income: `SALARY`(급여), `SIDE_INCOME`(부수입), `INTEREST`(이자), `ALLOWANCE`(용돈), `REFUND`(환불)
-  - expense: `FOOD`(식비), `TRANSPORT`(교통), `SHOPPING`(쇼핑), `SUBSCRIPTION`(구독), `MEDICAL`(의료)
+- `categoryId`: 요청에서는 [내 카테고리](#카테고리) id(UUID)를 보냅니다. 다른 사람의 카테고리나 없는 id면 400, `type`과 카테고리 유형이 다르면(예: `income` + 지출 카테고리) 400입니다. PATCH에서 `type`이나 `categoryId` 하나만 보내도 기존 값과 합쳐서 검사합니다.
+- 응답에는 `categoryId`와 함께 `category: { id, name, color }`가 들어갑니다(반복 예정 항목 포함). 카테고리 이름이나 색을 바꾸면 이후 응답에 바로 반영됩니다.
 - `date`: `YYYY-MM-DD` 문자열. DB에는 `date` 컬럼으로 저장하고, 서버는 UTC 자정으로만 다뤄서 타임존 때문에 날짜가 밀리지 않습니다.
 - `amount`: 원 단위 정수, 1 ~ 1,000,000,000 (DB CHECK 제약도 같습니다). 숫자 문자열(`"1000"`)은 받지 않습니다.
 - `memo`: 선택, 기본값 `""`, 앞뒤 공백을 지우고 최대 200자.
-- POST 본문은 `type`, `date`, `category`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
+- POST 본문은 `type`, `date`, `categoryId`, `amount`, `memo`만 받습니다. PATCH는 그중 바꿀 필드만 보냅니다. `null`은 400입니다.
 - 목록은 `month` 하나, 또는 `from`과 `to`(양 끝 포함, 최대 1년: `2026-01-01`~`2026-12-31`까지)를 함께 보냅니다. 정렬은 날짜 내림차순, 같은 날짜는 최근에 만든 것이 먼저입니다.
 - 없는 id와 남의 내역은 똑같이 404를 돌려줘서 존재 여부를 드러내지 않습니다.
 - 할부 회차 내역도 PATCH(금액, 날짜, 카테고리, 메모)와 DELETE(그 회차 한 건만)를 할 수 있습니다. `type`을 `income`으로 바꾸면 400입니다.
@@ -301,9 +360,27 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "expenseTotal": 62000,
   "balance": 2938000,
   "byCategory": [
-    { "type": "income", "category": "SALARY", "total": 3000000 },
-    { "type": "expense", "category": "SUBSCRIPTION", "total": 50000 },
-    { "type": "expense", "category": "FOOD", "total": 12000 }
+    {
+      "type": "income",
+      "categoryId": "uuid",
+      "categoryName": "급여",
+      "categoryColor": "teal",
+      "total": 3000000
+    },
+    {
+      "type": "expense",
+      "categoryId": "uuid",
+      "categoryName": "구독",
+      "categoryColor": "plum",
+      "total": 50000
+    },
+    {
+      "type": "expense",
+      "categoryId": "uuid",
+      "categoryName": "식비",
+      "categoryColor": "coral",
+      "total": 12000
+    }
   ],
   "byDate": [
     { "date": "2026-12-01", "income": 3000000, "expense": 50000 },
@@ -314,11 +391,9 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 }
 ```
 
-- `byCategory`: income 먼저, 같은 type 안에서는 합계 내림차순.
+- `byCategory`: `{ type, categoryId, categoryName, categoryColor, total }`. income 먼저, 같은 type 안에서는 합계 내림차순, 같으면 카테고리 순서(`sortOrder`).
 - `byDate`: 날짜 오름차순. 시작일이 1이 아니면 두 달에 걸칩니다(예: 시작일 25의 2026-12는 `2026-11-25` ~ `2026-12-24`).
 - `cycleStartDay`, `period`: 집계에 쓴 예산 시작일과 기간(양 끝 포함).
-
-카테고리 목록(`GET /api/categories`)은 `{ "income": [{ "code": "SALARY", "label": "급여" }, ...], "expense": [...] }`입니다. 코드와 라벨은 `src/categories/categories.constants.ts` 한 곳에 있고, 프론트 `app/_constants/categories.ts`와 같아야 합니다(단위 테스트가 확인합니다).
 
 ### 월별 추이
 
@@ -354,8 +429,20 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
       "balance": 2188000,
       "budgetAmount": 800000,
       "byCategory": [
-        { "type": "income", "category": "SALARY", "total": 3000000 },
-        { "type": "expense", "category": "FOOD", "total": 412000 }
+        {
+          "type": "income",
+          "categoryId": "uuid",
+          "categoryName": "급여",
+          "categoryColor": "teal",
+          "total": 3000000
+        },
+        {
+          "type": "expense",
+          "categoryId": "uuid",
+          "categoryName": "식비",
+          "categoryColor": "coral",
+          "total": 412000
+        }
       ]
     }
   ],
@@ -378,17 +465,18 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 | 메서드 | 경로                                    | 성공                              | 실패                                                                                        |
 | ------ | --------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------- |
 | GET    | `/api/recurring`                        | 200 `{ rules, monthly...Total }`  |                                                                                             |
-| POST   | `/api/recurring`                        | 201 `RecurringRule`               | 400 형식 오류, type과 category 불일치, 반복일 1 ~ 31 밖, 종료 월 < 시작 월                  |
+| POST   | `/api/recurring`                        | 201 `RecurringRule`               | 400 형식 오류, 내 카테고리가 아님·유형 불일치, 반복일 1 ~ 31 밖, 종료 월 < 시작 월          |
 | PATCH  | `/api/recurring/:id`                    | 200 `RecurringRule`               | 400 (id가 UUID가 아님 포함), 404 없거나 남의 규칙                                           |
 | DELETE | `/api/recurring/:id`                    | 204                               | 400 id가 UUID가 아님, 404                                                                   |
-| PUT    | `/api/recurring/:id/occurrences/:month` | 200 `Transaction` (저장된 발생분) | 400 형식 오류, month가 규칙 기간 밖, date가 그 달 밖, category 불일치, 404 없거나 남의 규칙 |
+| PUT    | `/api/recurring/:id/occurrences/:month` | 200 `Transaction` (저장된 발생분) | 400 형식 오류, month가 규칙 기간 밖, date가 그 달 밖, 카테고리 불일치, 404 없거나 남의 규칙 |
 | DELETE | `/api/recurring/:id/occurrences/:month` | 204 (이미 건너뛰었어도 204)       | 400 형식 오류, month가 규칙 기간 밖, 404 없거나 남의 규칙                                   |
 
 ```json
 {
   "id": "uuid",
   "type": "income",
-  "category": "SALARY",
+  "categoryId": "uuid",
+  "category": { "id": "uuid", "name": "급여", "color": "teal" },
   "amount": 1200000,
   "memo": "월급",
   "dayOfMonth": 10,
@@ -398,7 +486,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 }
 ```
 
-- `type`, `category`, `amount`, `memo`: 거래 내역과 같은 규칙입니다(type과 category 조합 검사 포함). PATCH에서 하나만 보내도 기존 값과 합쳐 검사합니다.
+- `type`, `categoryId`, `amount`, `memo`: 거래 내역과 같은 규칙입니다(내 카테고리인지, type과 유형이 맞는지 검사 포함). PATCH에서 하나만 보내도 기존 값과 합쳐 검사합니다.
 - `dayOfMonth`: 1 ~ 31 정수. 그 달에 없는 날이면 **말일로 당깁니다**(31 → 4월 30일, 2월 28일, 윤년 2월 29일).
 - `startMonth`: 첫 달(`YYYY-MM`, 포함). 빼면 KST 이번 달입니다.
 - `endMonth`: 마지막 달(`YYYY-MM`, 포함). 빼거나 `null`이면 끝없이 반복합니다. `startMonth`보다 빠르면 400입니다(DB CHECK 제약도 같습니다). PATCH에서 `null`을 보내면 끝을 없앱니다.
@@ -438,11 +526,11 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `PUT /api/recurring/:id/occurrences/:month`: 그 달 발생분을 **실제 내역으로 저장**합니다(없으면 생성, 있으면 수정. 규칙과 달마다 하나). 그 달을 건너뛴 기록이 있으면 지웁니다. 본문은 모두 선택입니다.
 
   ```json
-  { "amount": 1500000, "memo": "보너스 포함", "date": "2026-11-11", "category": "SALARY" }
+  { "amount": 1500000, "memo": "보너스 포함", "date": "2026-11-11", "categoryId": "uuid" }
   ```
 
   - 뺀 필드는 이미 저장한 발생분이 있으면 그 값, 없으면 규칙의 값(`date`는 그 달의 반복일)을 씁니다. `{}`를 보내면 규칙 값 그대로 저장합니다.
-  - `type`은 규칙을 따르므로 받지 않습니다(보내면 400). `category`는 규칙의 type에 맞아야 합니다.
+  - `type`은 규칙을 따르므로 받지 않습니다(보내면 400). `categoryId`는 규칙의 type과 같은 유형의 내 카테고리여야 합니다.
   - `date`는 `:month` 안의 날짜여야 합니다(아니면 400). 날짜를 옮겨도 그 달 발생분으로 취급하므로 예정 항목이 다시 생기지 않습니다.
   - `:month`가 규칙의 시작 월 ~ 종료 월 밖이면 **400**입니다(규칙이 없거나 남의 규칙이면 404).
   - 저장된 발생분은 일반 내역처럼 `PATCH /api/transactions/:id`로도 고칠 수 있습니다.
@@ -465,7 +553,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 ```json
 {
-  "category": "SHOPPING",
+  "categoryId": "uuid",
   "totalAmount": 1200000,
   "totalMonths": 12,
   "startDate": "2026-12-10",
@@ -473,7 +561,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 }
 ```
 
-- `category`: 지출 카테고리(`FOOD`, `TRANSPORT`, `SHOPPING`, `SUBSCRIPTION`, `MEDICAL`)만 받습니다.
+- `categoryId`: 내 **지출** 카테고리 id만 받습니다(수입 카테고리면 400). 응답에는 `categoryId`와 `category: { id, name, color }`가 들어갑니다.
 - `totalMonths`: 2 ~ 36 정수. `totalAmount`: 1 ~ 1,000,000,000 정수이고 `totalMonths` 이상이어야 합니다(회차마다 1원 이상). 둘 다 DB CHECK 제약도 같습니다.
 - `startDate`: 1회차 날짜 `YYYY-MM-DD`. 다음 회차는 매달 같은 날이고, 그 달에 없는 날이면 **말일로 당깁니다**(01-31 → 02-28 → 03-31).
 - `memo`: 선택, 최대 200자. 회차 내역의 메모에도 그대로 들어갑니다.
@@ -515,7 +603,8 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
   "active": [
     {
       "id": "uuid",
-      "category": "SHOPPING",
+      "categoryId": "uuid",
+      "category": { "id": "uuid", "name": "쇼핑", "color": "amber" },
       "memo": "노트북",
       "totalAmount": 1200000,
       "totalMonths": 12,

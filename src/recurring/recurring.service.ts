@@ -1,14 +1,16 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, RecurringRule, TransactionCategory, TransactionType } from '@prisma/client';
+import { Prisma, RecurringRule, TransactionType } from '@prisma/client';
 import {
-  CATEGORY_TYPE_MISMATCH_MESSAGE,
-  isCategoryOfType,
-} from '../categories/categories.constants';
+  CATEGORY_REF_INCLUDE,
+  CategoryRef,
+  findCategoryForType,
+  toCategoryRef,
+} from '../categories/category-ref';
 import { currentMonthInSeoul, monthOfDate, parseDateOnly } from '../common/date-only';
 import { PrismaService } from '../prisma/prisma.service';
 import { TransactionResponseDto } from '../transactions/dto/transaction-response.dto';
 import { MESSAGES } from '../transactions/transactions.constants';
-import { toTransactionResponse } from '../transactions/transactions.service';
+import { TRANSACTION_INCLUDE, toTransactionResponse } from '../transactions/transactions.service';
 import { CreateRecurringRuleDto } from './dto/create-recurring-rule.dto';
 import { PutOccurrenceDto } from './dto/put-occurrence.dto';
 import {
@@ -26,11 +28,15 @@ const RULE_ORDER: Prisma.RecurringRuleOrderByWithRelationInput[] = [
   { id: 'asc' },
 ];
 
-export function toRecurringRuleResponse(rule: RecurringRule): RecurringRuleResponseDto {
+/** 규칙과 응답에 넣을 카테고리(이름, 색) */
+export type RecurringRuleRow = RecurringRule & { category: CategoryRef };
+
+export function toRecurringRuleResponse(rule: RecurringRuleRow): RecurringRuleResponseDto {
   return {
     id: rule.id,
     type: rule.type,
-    category: rule.category,
+    categoryId: rule.categoryId,
+    category: toCategoryRef(rule.category),
     amount: rule.amount,
     memo: rule.memo,
     dayOfMonth: rule.dayOfMonth,
@@ -38,12 +44,6 @@ export function toRecurringRuleResponse(rule: RecurringRule): RecurringRuleRespo
     endMonth: rule.endMonth,
     isActive: rule.isActive,
   };
-}
-
-function assertCategoryMatchesType(type: TransactionType, category: TransactionCategory): void {
-  if (!isCategoryOfType(type, category)) {
-    throw new BadRequestException(CATEGORY_TYPE_MISMATCH_MESSAGE);
-  }
 }
 
 function assertMonthOrder(startMonth: string, endMonth: string | null): void {
@@ -65,6 +65,7 @@ export class RecurringService {
   async list(userId: string): Promise<RecurringRuleListResponseDto> {
     const rules = await this.prisma.recurringRule.findMany({
       where: { userId },
+      include: CATEGORY_REF_INCLUDE,
       orderBy: RULE_ORDER,
     });
 
@@ -80,7 +81,7 @@ export class RecurringService {
   }
 
   async create(userId: string, dto: CreateRecurringRuleDto): Promise<RecurringRuleResponseDto> {
-    assertCategoryMatchesType(dto.type, dto.category);
+    await findCategoryForType(this.prisma, userId, dto.categoryId, dto.type);
     const startMonth = dto.startMonth ?? currentMonthInSeoul();
     const endMonth = dto.endMonth ?? null;
     assertMonthOrder(startMonth, endMonth);
@@ -89,13 +90,14 @@ export class RecurringService {
       data: {
         userId,
         type: dto.type,
-        category: dto.category,
+        categoryId: dto.categoryId,
         amount: dto.amount,
         memo: dto.memo ?? '',
         dayOfMonth: dto.dayOfMonth,
         startMonth,
         endMonth,
       },
+      include: CATEGORY_REF_INCLUDE,
     });
     return toRecurringRuleResponse(rule);
   }
@@ -108,7 +110,15 @@ export class RecurringService {
   ): Promise<RecurringRuleResponseDto> {
     const existing = await this.findRule(userId, id);
 
-    assertCategoryMatchesType(dto.type ?? existing.type, dto.category ?? existing.category);
+    // type이나 categoryId 하나만 보내도 기존 값과 합쳐 내 카테고리인지, 유형이 맞는지 검사합니다.
+    if (dto.type !== undefined || dto.categoryId !== undefined) {
+      await findCategoryForType(
+        this.prisma,
+        userId,
+        dto.categoryId ?? existing.categoryId,
+        dto.type ?? existing.type,
+      );
+    }
     assertMonthOrder(
       dto.startMonth ?? existing.startMonth,
       dto.endMonth === undefined ? existing.endMonth : dto.endMonth,
@@ -119,7 +129,7 @@ export class RecurringService {
         where: { id, userId },
         data: {
           type: dto.type,
-          category: dto.category,
+          categoryId: dto.categoryId,
           amount: dto.amount,
           memo: dto.memo,
           dayOfMonth: dto.dayOfMonth,
@@ -127,6 +137,7 @@ export class RecurringService {
           endMonth: dto.endMonth,
           isActive: dto.isActive,
         },
+        include: CATEGORY_REF_INCLUDE,
       });
       return toRecurringRuleResponse(rule);
     } catch (error) {
@@ -164,8 +175,8 @@ export class RecurringService {
     const key = { recurringRuleId_recurringMonth: { recurringRuleId: id, recurringMonth: month } };
     const existing = await this.prisma.transaction.findUnique({ where: key });
 
-    const category = dto.category ?? existing?.category ?? rule.category;
-    assertCategoryMatchesType(rule.type, category);
+    const categoryId = dto.categoryId ?? existing?.categoryId ?? rule.categoryId;
+    await findCategoryForType(this.prisma, userId, categoryId, rule.type);
 
     let date: Date;
     if (dto.date !== undefined) {
@@ -183,7 +194,7 @@ export class RecurringService {
 
     const data = {
       type: rule.type,
-      category,
+      categoryId,
       date,
       amount: dto.amount ?? existing?.amount ?? rule.amount,
       memo: dto.memo ?? existing?.memo ?? rule.memo,
@@ -195,6 +206,7 @@ export class RecurringService {
         where: key,
         create: { userId, recurringRuleId: id, recurringMonth: month, ...data },
         update: data,
+        include: TRANSACTION_INCLUDE,
       }),
     ]);
     return toTransactionResponse(row);

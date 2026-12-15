@@ -88,7 +88,9 @@ export class TransactionsController {
   @Post()
   @ApiOperation({ summary: '거래 내역 생성' })
   @ApiCreatedResponse({ type: TransactionResponseDto })
-  @ApiBadRequestResponse({ description: '형식 오류, type과 category 조합 불일치' })
+  @ApiBadRequestResponse({
+    description: '형식 오류, categoryId가 내 카테고리가 아님, type과 카테고리 유형 불일치',
+  })
   create(
     @CurrentUser('id') userId: string,
     @Body() dto: CreateTransactionDto,
@@ -100,13 +102,13 @@ export class TransactionsController {
   @ApiOperation({
     summary: '거래 내역 수정',
     description:
-      '보낸 필드만 바꿉니다. type이나 category 하나만 바꿔도 기존 값과 합쳐 조합을 검사합니다.',
+      '보낸 필드만 바꿉니다. type이나 categoryId 하나만 바꿔도 기존 값과 합쳐 조합을 검사합니다.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: TransactionResponseDto })
   @ApiBadRequestResponse({
     description:
-      'id가 UUID가 아님(반복 예정 항목 id면 occurrences API 안내), 형식 오류, type과 category 조합 불일치',
+      'id가 UUID가 아님(반복 예정 항목 id면 occurrences API 안내), 형식 오류, categoryId가 내 카테고리가 아님, type과 카테고리 유형 불일치',
   })
   @ApiNotFoundResponse({ description: '없거나 다른 사용자의 내역' })
   update(

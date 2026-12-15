@@ -1,4 +1,10 @@
 import { UnauthorizedException } from '@nestjs/common';
+import {
+  CATEGORY_FIXTURES,
+  findManyCategoriesMock,
+  summaryCategoryOf,
+  withCategory,
+} from '../categories/category.fixtures';
 import { PrismaService } from '../prisma/prisma.service';
 import { SummaryService } from './summary.service';
 
@@ -20,17 +26,18 @@ describe('SummaryService', () => {
       user: { findUnique },
       recurringRule: { findMany: (ruleFindMany = jest.fn().mockResolvedValue([])) },
       recurringSkip: { findMany: jest.fn().mockResolvedValue([]) },
+      category: { findMany: findManyCategoriesMock() },
     } as unknown as PrismaService);
   });
 
-  it('시작일 1이면 그 달 1일 ~ 말일 범위로 type·category, date·type 두 번 집계한다', async () => {
+  it('시작일 1이면 그 달 1일 ~ 말일 범위로 type·카테고리, date·type 두 번 집계한다', async () => {
     groupBy.mockResolvedValue([]);
 
     await service.monthly(USER_ID, '2024-02');
 
     const where = { userId: USER_ID, date: { gte: day('2024-02-01'), lte: day('2024-02-29') } };
     expect(groupBy).toHaveBeenCalledWith({
-      by: ['type', 'category'],
+      by: ['type', 'categoryId'],
       where,
       _sum: { amount: true },
     });
@@ -55,7 +62,9 @@ describe('SummaryService', () => {
   it('예산 시작일이 25면 전달 25일 ~ 그 달 24일을 집계하고 byDate가 두 달에 걸친다', async () => {
     findUnique.mockResolvedValue({ budgetCycleStartDay: 25 });
     groupBy
-      .mockResolvedValueOnce([{ type: 'expense', category: 'FOOD', _sum: { amount: 3000 } }])
+      .mockResolvedValueOnce([
+        { type: 'expense', categoryId: CATEGORY_FIXTURES.FOOD.id, _sum: { amount: 3000 } },
+      ])
       .mockResolvedValueOnce([
         { date: day('2026-12-24'), type: 'expense', _sum: { amount: 2000 } },
         { date: day('2026-11-25'), type: 'expense', _sum: { amount: 1000 } },
@@ -86,10 +95,10 @@ describe('SummaryService', () => {
   it('집계 결과를 합계와 정렬된 목록으로 바꾼다', async () => {
     groupBy
       .mockResolvedValueOnce([
-        { type: 'expense', category: 'FOOD', _sum: { amount: 30000 } },
-        { type: 'expense', category: 'MEDICAL', _sum: { amount: 50000 } },
-        { type: 'income', category: 'SALARY', _sum: { amount: 100000 } },
-        { type: 'expense', category: 'TRANSPORT', _sum: { amount: 30000 } },
+        { type: 'expense', categoryId: CATEGORY_FIXTURES.FOOD.id, _sum: { amount: 30000 } },
+        { type: 'expense', categoryId: CATEGORY_FIXTURES.MEDICAL.id, _sum: { amount: 50000 } },
+        { type: 'income', categoryId: CATEGORY_FIXTURES.SALARY.id, _sum: { amount: 100000 } },
+        { type: 'expense', categoryId: CATEGORY_FIXTURES.TRANSPORT.id, _sum: { amount: 30000 } },
       ])
       .mockResolvedValueOnce([
         { date: day('2026-12-10'), type: 'expense', _sum: { amount: 80000 } },
@@ -106,10 +115,10 @@ describe('SummaryService', () => {
       expenseTotal: 110000,
       balance: -10000,
       byCategory: [
-        { type: 'income', category: 'SALARY', total: 100000 },
-        { type: 'expense', category: 'MEDICAL', total: 50000 },
-        { type: 'expense', category: 'FOOD', total: 30000 },
-        { type: 'expense', category: 'TRANSPORT', total: 30000 },
+        { type: 'income', ...summaryCategoryOf('SALARY'), total: 100000 },
+        { type: 'expense', ...summaryCategoryOf('MEDICAL'), total: 50000 },
+        { type: 'expense', ...summaryCategoryOf('FOOD'), total: 30000 },
+        { type: 'expense', ...summaryCategoryOf('TRANSPORT'), total: 30000 },
       ],
       byDate: [
         { date: '2026-12-01', income: 100000, expense: 30000 },
@@ -124,7 +133,7 @@ describe('SummaryService', () => {
     const rule = (id: string, overrides: object) => ({
       id,
       type: 'expense',
-      category: 'SUBSCRIPTION',
+      ...withCategory('SUBSCRIPTION'),
       amount: 43000,
       memo: '인터넷',
       dayOfMonth: 21,
@@ -140,7 +149,7 @@ describe('SummaryService', () => {
       ruleFindMany.mockResolvedValue([
         rule('33333333-3333-4333-8333-333333333333', {
           type: 'income',
-          category: 'SALARY',
+          ...withCategory('SALARY'),
           amount: 1_200_000,
           dayOfMonth: 10,
         }),
@@ -151,7 +160,11 @@ describe('SummaryService', () => {
     function mockGroups(): void {
       groupBy
         .mockResolvedValueOnce([
-          { type: 'expense', category: 'SUBSCRIPTION', _sum: { amount: 1000 } },
+          {
+            type: 'expense',
+            categoryId: CATEGORY_FIXTURES.SUBSCRIPTION.id,
+            _sum: { amount: 1000 },
+          },
         ])
         .mockResolvedValueOnce([
           { date: day('2026-12-10'), type: 'expense', _sum: { amount: 1000 } },
@@ -167,8 +180,8 @@ describe('SummaryService', () => {
         expenseTotal: 44000,
         balance: 1_200_000 - 44000,
         byCategory: [
-          { type: 'income', category: 'SALARY', total: 1_200_000 },
-          { type: 'expense', category: 'SUBSCRIPTION', total: 44000 },
+          { type: 'income', ...summaryCategoryOf('SALARY'), total: 1_200_000 },
+          { type: 'expense', ...summaryCategoryOf('SUBSCRIPTION'), total: 44000 },
         ],
         byDate: [
           { date: '2026-12-10', income: 1_200_000, expense: 1000 },
@@ -179,7 +192,9 @@ describe('SummaryService', () => {
 
     it('includeRecurringExpense=false면 저장된 반복 지출을 집계 조건에서 빼고 예정 반복 지출도 날짜와 관계없이 뺀다', async () => {
       groupBy
-        .mockResolvedValueOnce([{ type: 'expense', category: 'FOOD', _sum: { amount: 1000 } }])
+        .mockResolvedValueOnce([
+          { type: 'expense', categoryId: CATEGORY_FIXTURES.FOOD.id, _sum: { amount: 1000 } },
+        ])
         .mockResolvedValueOnce([
           { date: day('2026-12-10'), type: 'expense', _sum: { amount: 1000 } },
         ]);
@@ -193,7 +208,7 @@ describe('SummaryService', () => {
         NOT: { recurringRuleId: { not: null }, type: { in: ['expense'] } },
       };
       expect(groupBy).toHaveBeenCalledWith({
-        by: ['type', 'category'],
+        by: ['type', 'categoryId'],
         where,
         _sum: { amount: true },
       });
@@ -203,8 +218,8 @@ describe('SummaryService', () => {
         expenseTotal: 1000,
         balance: 1_199_000,
         byCategory: [
-          { type: 'income', category: 'SALARY', total: 1_200_000 },
-          { type: 'expense', category: 'FOOD', total: 1000 },
+          { type: 'income', ...summaryCategoryOf('SALARY'), total: 1_200_000 },
+          { type: 'expense', ...summaryCategoryOf('FOOD'), total: 1000 },
         ],
         byDate: [{ date: '2026-12-10', income: 1_200_000, expense: 1000 }],
       });
@@ -224,7 +239,7 @@ describe('SummaryService', () => {
         incomeTotal: 0,
         expenseTotal: 44000,
         balance: -44000,
-        byCategory: [{ type: 'expense', category: 'SUBSCRIPTION', total: 44000 }],
+        byCategory: [{ type: 'expense', ...summaryCategoryOf('SUBSCRIPTION'), total: 44000 }],
         byDate: [
           { date: '2026-12-10', income: 0, expense: 1000 },
           { date: '2026-12-21', income: 0, expense: 43000 },
@@ -256,8 +271,8 @@ describe('SummaryService', () => {
         expenseTotal: 1000,
         balance: 1_199_000,
         byCategory: [
-          { type: 'income', category: 'SALARY', total: 1_200_000 },
-          { type: 'expense', category: 'SUBSCRIPTION', total: 1000 },
+          { type: 'income', ...summaryCategoryOf('SALARY'), total: 1_200_000 },
+          { type: 'expense', ...summaryCategoryOf('SUBSCRIPTION'), total: 1000 },
         ],
         byDate: [{ date: '2026-12-10', income: 1_200_000, expense: 1000 }],
       });
