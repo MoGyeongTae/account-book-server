@@ -47,7 +47,7 @@ export class ListTransactionsQueryDto {
     type: Boolean,
     default: true,
     description:
-      'false면 반복 지출(isRecurring: true, type expense)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 빼고 돌려줍니다. 수정해서 저장한 발생분도 빠집니다',
+      'false면 반복 지출(isRecurring: true, type expense)을 날짜(지난 날, 오늘, 예정)와 관계없이 모두 빼고 돌려줍니다. 수정해서 저장한 발생분도 빠집니다. 할부 회차 내역(installmentPlanId 있음)은 반복 항목이 아니므로 항상 들어갑니다',
   })
   @IsOptional()
   @Transform(toBooleanQuery)

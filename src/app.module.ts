@@ -5,6 +5,7 @@ import { BudgetsModule } from './budgets/budgets.module';
 import { CategoriesModule } from './categories/categories.module';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
+import { InstallmentsModule } from './installments/installments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RecurringModule } from './recurring/recurring.module';
 import { SummaryModule } from './summary/summary.module';
@@ -27,6 +28,7 @@ import { UsersModule } from './users/users.module';
     SummaryModule,
     BudgetsModule,
     RecurringModule,
+    InstallmentsModule,
   ],
 })
 export class AppModule {}

@@ -42,6 +42,10 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     updatedAt: new Date(),
     recurringRuleId: RULE_ID,
     recurringMonth: '2026-04',
+    installmentPlanId: null,
+    installmentIndex: null,
+    installmentEndIndex: null,
+    isPrepaid: false,
     ...overrides,
   };
 }

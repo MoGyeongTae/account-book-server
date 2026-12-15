@@ -22,6 +22,10 @@ function makeRow(overrides: Partial<Transaction> = {}): Transaction {
     updatedAt: new Date(),
     recurringRuleId: null,
     recurringMonth: null,
+    installmentPlanId: null,
+    installmentIndex: null,
+    installmentEndIndex: null,
+    isPrepaid: false,
     ...overrides,
   };
 }
@@ -119,6 +123,7 @@ describe('TransactionsService', () => {
             lte: new Date('2026-12-31T00:00:00Z'),
           },
         },
+        include: { installmentPlan: { select: { totalMonths: true } } },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result).toEqual([
@@ -133,6 +138,11 @@ describe('TransactionsService', () => {
           recurringRuleId: null,
           recurringMonth: null,
           isUpcoming: false,
+          installmentPlanId: null,
+          installmentIndex: null,
+          installmentEndIndex: null,
+          installmentTotalMonths: null,
+          isPrepaid: false,
         },
       ]);
     });
@@ -195,6 +205,11 @@ describe('TransactionsService', () => {
         recurringRuleId: RULE_ID,
         recurringMonth: '2026-12',
         isUpcoming: false,
+        installmentPlanId: null,
+        installmentIndex: null,
+        installmentEndIndex: null,
+        installmentTotalMonths: null,
+        isPrepaid: false,
       });
     });
 
@@ -252,6 +267,7 @@ describe('TransactionsService', () => {
       });
       expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
         where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['expense'] } } },
+        include: { installmentPlan: { select: { totalMonths: true } } },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result.map((t) => [t.type, t.isRecurring])).toEqual([
@@ -268,6 +284,7 @@ describe('TransactionsService', () => {
       });
       expect(transaction.findMany).toHaveBeenNthCalledWith(1, {
         where: { ...where, NOT: { recurringRuleId: { not: null }, type: { in: ['income'] } } },
+        include: { installmentPlan: { select: { totalMonths: true } } },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(result.map((t) => [t.date, t.type, t.isRecurring])).toEqual([
@@ -384,8 +401,47 @@ describe('TransactionsService', () => {
           memo: undefined,
           date: new Date('2026-12-01T00:00:00Z'),
         },
+        include: { installmentPlan: { select: { totalMonths: true } } },
       });
       expect(result.category).toBe('SALARY');
+    });
+
+    it('할부 회차 내역은 금액, 날짜, 카테고리, 메모를 고칠 수 있다', async () => {
+      const PLAN_ID = '44444444-4444-4444-8444-444444444444';
+      const installment = { installmentPlanId: PLAN_ID, installmentIndex: 2 };
+      transaction.findFirst.mockResolvedValue(makeRow(installment));
+      transaction.update.mockResolvedValue({
+        ...makeRow({ ...installment, amount: 5000, category: 'SHOPPING' }),
+        installmentPlan: { totalMonths: 3 },
+      });
+
+      const result = await service.update(USER_ID, TX_ID, {
+        amount: 5000,
+        category: 'SHOPPING',
+        date: '2026-12-20',
+        memo: '수정',
+      });
+
+      expect(result).toMatchObject({
+        amount: 5000,
+        category: 'SHOPPING',
+        installmentPlanId: PLAN_ID,
+        installmentIndex: 2,
+        installmentEndIndex: null,
+        installmentTotalMonths: 3,
+        isPrepaid: false,
+      });
+    });
+
+    it('할부 회차 내역을 수입으로 바꾸면 400이고 저장하지 않는다', async () => {
+      transaction.findFirst.mockResolvedValue(
+        makeRow({ installmentPlanId: '44444444-4444-4444-8444-444444444444', installmentIndex: 1 }),
+      );
+
+      await expect(
+        service.update(USER_ID, TX_ID, { type: 'income', category: 'SALARY' }),
+      ).rejects.toThrow(MESSAGES.installmentType);
+      expect(transaction.update).not.toHaveBeenCalled();
     });
 
     it('조회 뒤 지워져 update가 P2025면 404', async () => {

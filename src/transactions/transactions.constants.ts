@@ -28,6 +28,7 @@ export const MESSAGES = {
   includeRecurringIncome: 'includeRecurringIncome은 true 또는 false여야 합니다.',
   months: `months는 ${TREND_MONTHS_MIN} ~ ${TREND_MONTHS_MAX} 사이의 정수여야 합니다.`,
   today: 'today는 YYYY-MM-DD 형식의 올바른 날짜여야 합니다.',
+  installmentType: '할부 회차 내역은 지출(expense)만 가능합니다. 수입으로 바꿀 수 없습니다.',
   virtualId:
     '반복 규칙의 예정 항목(id가 recurring:으로 시작)은 여기서 수정하거나 삭제할 수 없습니다. ' +
     'PUT 또는 DELETE /api/recurring/:ruleId/occurrences/:month를 사용하세요.',

@@ -37,11 +37,22 @@ const LIST_ORDER: Prisma.TransactionOrderByWithRelationInput[] = [
   { id: 'desc' },
 ];
 
+/** 할부 회차 내역의 응답에 계획의 총 개월 수를 넣기 위해 함께 읽는 관계 */
+export const INSTALLMENT_PLAN_INCLUDE = {
+  installmentPlan: { select: { totalMonths: true } },
+} as const satisfies Prisma.TransactionInclude;
+
+/** 저장된 내역. 할부 회차면 계획의 totalMonths를 함께 읽어 옵니다(INSTALLMENT_PLAN_INCLUDE). */
+export type TransactionRow = Transaction & {
+  installmentPlan?: { totalMonths: number } | null;
+};
+
 /**
  * 저장된 내역 → 응답. 반복 규칙에서 수정해서 저장한 발생분이면 isRecurring: true입니다.
  * 규칙을 지우면 recurringRuleId가 null이 되어 일반 내역처럼 보입니다(recurringMonth도 null로 줍니다).
+ * 할부 회차면 installment* 필드를 채웁니다. installmentTotalMonths는 계획을 함께 읽었을 때만 값이 있습니다.
  */
-export function toTransactionResponse(row: Transaction): TransactionResponseDto {
+export function toTransactionResponse(row: TransactionRow): TransactionResponseDto {
   const isRecurring = row.recurringRuleId !== null;
   return {
     id: row.id,
@@ -54,6 +65,11 @@ export function toTransactionResponse(row: Transaction): TransactionResponseDto 
     recurringRuleId: row.recurringRuleId,
     recurringMonth: isRecurring ? row.recurringMonth : null,
     isUpcoming: false,
+    installmentPlanId: row.installmentPlanId,
+    installmentIndex: row.installmentIndex,
+    installmentEndIndex: row.installmentEndIndex,
+    installmentTotalMonths: row.installmentPlan?.totalMonths ?? null,
+    isPrepaid: row.isPrepaid,
   };
 }
 
@@ -70,6 +86,11 @@ export function toVirtualTransactionResponse(item: ProjectedOccurrence): Transac
     recurringRuleId: item.ruleId,
     recurringMonth: item.month,
     isUpcoming: item.isUpcoming,
+    installmentPlanId: null,
+    installmentIndex: null,
+    installmentEndIndex: null,
+    installmentTotalMonths: null,
+    isPrepaid: false,
   };
 }
 
@@ -154,6 +175,7 @@ export class TransactionsService {
     const [rows, projected] = await Promise.all([
       this.prisma.transaction.findMany({
         where: { userId, date: { gte: start, lte: end }, ...storedRecurringExclusion(query) },
+        include: INSTALLMENT_PLAN_INCLUDE,
         orderBy: LIST_ORDER,
       }),
       loadProjectedOccurrences(this.prisma, userId, {
@@ -214,6 +236,10 @@ export class TransactionsService {
 
     const type = dto.type ?? existing.type;
     const category = dto.category ?? existing.category;
+    // 할부 회차는 지출 내역으로만 둡니다(금액, 날짜, 카테고리, 메모는 고칠 수 있습니다).
+    if (existing.installmentPlanId !== null && type !== TransactionType.expense) {
+      throw new BadRequestException(MESSAGES.installmentType);
+    }
     assertCategoryMatchesType(type, category);
 
     const data: Prisma.TransactionUpdateInput = {
@@ -226,7 +252,11 @@ export class TransactionsService {
 
     try {
       // 조회와 수정 사이에 지워졌을 수도 있으므로 소유자 조건을 다시 겁니다.
-      const row = await this.prisma.transaction.update({ where: { id, userId }, data });
+      const row = await this.prisma.transaction.update({
+        where: { id, userId },
+        data,
+        include: INSTALLMENT_PLAN_INCLUDE,
+      });
       return toTransactionResponse(row);
     } catch (error) {
       if (isRecordNotFound(error)) {
@@ -239,6 +269,7 @@ export class TransactionsService {
   /**
    * 다른 사람의 내역이나 없는 id는 구분하지 않고 404입니다.
    * 반복 규칙의 발생분을 수정해서 저장한 내역이면, 지운 뒤 예정 항목으로 다시 나타나지 않도록 그 달을 건너뛴 것으로 기록합니다.
+   * 할부 회차 내역도 한 건씩 지울 수 있습니다(계획과 다른 회차는 그대로 남습니다).
    */
   async remove(userId: string, id: string): Promise<void> {
     const existing = await this.prisma.transaction.findFirst({

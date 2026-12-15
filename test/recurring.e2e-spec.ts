@@ -376,6 +376,11 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
           recurringRuleId: internet.id,
           recurringMonth: '2026-12',
           isUpcoming: true,
+          installmentPlanId: null,
+          installmentIndex: null,
+          installmentEndIndex: null,
+          installmentTotalMonths: null,
+          isPrepaid: false,
         },
         lunch,
         {
@@ -389,6 +394,11 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
           recurringRuleId: salary.id,
           recurringMonth: '2026-12',
           isUpcoming: false,
+          installmentPlanId: null,
+          installmentIndex: null,
+          installmentEndIndex: null,
+          installmentTotalMonths: null,
+          isPrepaid: false,
         },
       ]);
     });
@@ -537,6 +547,11 @@ describe('반복 수입/지출 규칙 (e2e)', () => {
         recurringRuleId: salary.id,
         recurringMonth: '2026-11',
         isUpcoming: false,
+        installmentPlanId: null,
+        installmentIndex: null,
+        installmentEndIndex: null,
+        installmentTotalMonths: null,
+        isPrepaid: false,
       });
 
       const rows = await list(tokenA, { month: '2026-11', today: '2026-11-01' });
