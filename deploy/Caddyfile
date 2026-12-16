@@ -1,0 +1,17 @@
+# Caddy 설정: 도메인마다 블록 하나. 인증서(Let's Encrypt)는 Caddy가 자동으로 발급·갱신합니다.
+# 조건: DNS A 레코드가 이 서버의 고정 IP를 가리키고, 방화벽에서 80/443이 열려 있어야 합니다.
+
+# (선택) 인증서 만료 알림을 받을 이메일
+# {
+# 	email you@example.com
+# }
+
+budget-api.kanggu7.com {
+	encode zstd gzip
+	reverse_proxy api:4000
+}
+
+# 같은 서버에 다른 API를 더 올릴 때 예시 (docker-compose.prod.yml에 loa-api 서비스를 추가하고 같은 네트워크에 연결):
+# loa-api.kanggu7.com {
+# 	reverse_proxy loa-api:4000
+# }

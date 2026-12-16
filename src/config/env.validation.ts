@@ -1,8 +1,10 @@
 import 'reflect-metadata';
-import { plainToInstance } from 'class-transformer';
+import { plainToInstance, Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
+  IsOptional,
   IsString,
   IsUrl,
   Matches,
@@ -22,6 +24,22 @@ export enum NodeEnv {
 const POSTGRES_URL = /^postgres(ql)?:\/\/.+/;
 
 /**
+ * 'true' / 'false' 문자열을 boolean으로 바꿉니다.
+ * 비어 있으면 undefined(미지정)로 보고, 그 밖의 값은 그대로 둬서 @IsBoolean 검증에서 걸리게 합니다.
+ * (enableImplicitConversion은 'false'도 true로 바꾸므로 직접 변환합니다.)
+ */
+function parseBooleanFlag(value: unknown): unknown {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') return true;
+    if (normalized === 'false') return false;
+  }
+  return value;
+}
+
+/**
  * 앱이 기대하는 환경 변수입니다.
  * 앱 시작 시 한 번 검증하고, 실패하면 어떤 값이 잘못됐는지 알려 주고 종료합니다.
  */
@@ -36,6 +54,15 @@ export class EnvironmentVariables {
 
   @IsUrl({ require_tld: false, require_protocol: true })
   FRONTEND_ORIGIN: string = 'http://localhost:3000';
+
+  /**
+   * Swagger(/docs) 노출 여부. 지정하지 않으면 production에서는 끄고, 그 밖에서는 켭니다.
+   * 운영에서 잠깐 문서를 봐야 할 때만 true로 켜세요.
+   */
+  @IsOptional()
+  @Transform(({ obj }: { obj: Record<string, unknown> }) => parseBooleanFlag(obj.SWAGGER_ENABLED))
+  @IsBoolean({ message: 'SWAGGER_ENABLED must be true or false' })
+  SWAGGER_ENABLED?: boolean;
 
   /** 앱 런타임 연결 (Supabase에서는 pooler 6543, pgbouncer=true) */
   @Matches(POSTGRES_URL, { message: 'DATABASE_URL must be a postgresql:// URL' })
@@ -62,6 +89,13 @@ export class EnvironmentVariables {
   /** refresh 토큰 유효 기간 (예: 14d) */
   @Matches(DURATION_PATTERN, { message: 'JWT_REFRESH_EXPIRES_IN must look like 15m, 1h, 14d' })
   JWT_REFRESH_EXPIRES_IN!: string;
+}
+
+/** SWAGGER_ENABLED를 지정하면 그 값을 따르고, 아니면 production이 아닐 때만 켭니다. */
+export function isSwaggerEnabled(
+  env: Pick<EnvironmentVariables, 'NODE_ENV' | 'SWAGGER_ENABLED'>,
+): boolean {
+  return env.SWAGGER_ENABLED ?? env.NODE_ENV !== NodeEnv.Production;
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {

@@ -1,4 +1,4 @@
-import { NodeEnv, validateEnv } from './env.validation';
+import { isSwaggerEnabled, NodeEnv, validateEnv } from './env.validation';
 
 const DB_URL = 'postgresql://postgres:postgres@localhost:5432/account_book';
 
@@ -82,5 +82,48 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...BASE, JWT_REFRESH_SECRET: BASE.JWT_ACCESS_SECRET })).toThrow(
       /must be different from JWT_ACCESS_SECRET/,
     );
+  });
+
+  it('SWAGGER_ENABLED가 없으면 undefined로 둔다', () => {
+    expect(validateEnv({ ...BASE }).SWAGGER_ENABLED).toBeUndefined();
+    expect(validateEnv({ ...BASE, SWAGGER_ENABLED: '' }).SWAGGER_ENABLED).toBeUndefined();
+  });
+
+  it.each([
+    ['true', true],
+    ['TRUE', true],
+    ['false', false],
+    [' false ', false],
+  ])('SWAGGER_ENABLED=%j를 boolean으로 바꾼다', (raw, expected) => {
+    expect(validateEnv({ ...BASE, SWAGGER_ENABLED: raw }).SWAGGER_ENABLED).toBe(expected);
+  });
+
+  it.each(['yes', '1', 'on'])('SWAGGER_ENABLED가 true/false가 아니면(%s) 실패한다', (raw) => {
+    expect(() => validateEnv({ ...BASE, SWAGGER_ENABLED: raw })).toThrow(/SWAGGER_ENABLED/);
+  });
+});
+
+describe('isSwaggerEnabled', () => {
+  it.each([NodeEnv.Development, NodeEnv.Test])('%s에서는 기본으로 켠다', (nodeEnv) => {
+    expect(isSwaggerEnabled({ NODE_ENV: nodeEnv })).toBe(true);
+  });
+
+  it('production에서는 기본으로 끈다', () => {
+    expect(isSwaggerEnabled({ NODE_ENV: NodeEnv.Production })).toBe(false);
+  });
+
+  it('production이라도 SWAGGER_ENABLED=true면 켠다', () => {
+    expect(isSwaggerEnabled({ NODE_ENV: NodeEnv.Production, SWAGGER_ENABLED: true })).toBe(true);
+  });
+
+  it('SWAGGER_ENABLED=false면 development에서도 끈다', () => {
+    expect(isSwaggerEnabled({ NODE_ENV: NodeEnv.Development, SWAGGER_ENABLED: false })).toBe(false);
+  });
+
+  it('production 값으로 검증한 env는 Swagger가 꺼진다', () => {
+    expect(isSwaggerEnabled(validateEnv({ ...BASE, NODE_ENV: 'production' }))).toBe(false);
+    expect(
+      isSwaggerEnabled(validateEnv({ ...BASE, NODE_ENV: 'production', SWAGGER_ENABLED: 'true' })),
+    ).toBe(true);
   });
 });

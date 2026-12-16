@@ -88,7 +88,7 @@ npm run start:dev      # http://localhost:4000
 ### 확인
 
 - 헬스 체크: <http://localhost:4000/api/health>
-- Swagger: <http://localhost:4000/docs>
+- Swagger: <http://localhost:4000/docs> (`NODE_ENV=production`에서는 기본으로 꺼집니다. `SWAGGER_ENABLED=true`로 켤 수 있습니다)
 
 ```bash
 curl http://localhost:4000/api/health
@@ -106,6 +106,7 @@ DB에 연결할 수 없으면 `503`과 `{"status":"error","database":"down", ...
 | `NODE_ENV`               |      | `development`           | `development` \| `production` \| `test` |
 | `PORT`                   |      | `4000`                  | 서버 포트                               |
 | `FRONTEND_ORIGIN`        |      | `http://localhost:3000` | CORS 허용 origin (`credentials: true`)  |
+| `SWAGGER_ENABLED`        |      | (production만 끔)       | Swagger(`/docs`) 노출 (`true`\|`false`) |
 | `DATABASE_URL`           | ✅   |                         | 런타임 DB 연결 (`postgresql://`)        |
 | `DIRECT_URL`             | ✅   |                         | 마이그레이션용 직결 (`postgresql://`)   |
 | `JWT_ACCESS_SECRET`      | ✅   |                         | access JWT 서명 키 (32자 이상)          |
@@ -120,6 +121,10 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 ```
 
 `.env`는 커밋하지 않습니다. 새 변수를 추가하면 `.env.example`과 `src/config/env.validation.ts`를 함께 고칩니다.
+
+## 운영 배포
+
+AWS Lightsail(Docker + Caddy) 배포 방법은 [deploy/README.md](deploy/README.md)를 보세요. 루트의 `Dockerfile`로 운영 이미지를 만들고, `deploy/docker-compose.prod.yml`로 API와 HTTPS 리버스 프록시(Caddy)를 띄웁니다. 마이그레이션은 자동으로 돌지 않으며 가이드의 별도 명령으로 실행합니다.
 
 ## 스크립트
 
