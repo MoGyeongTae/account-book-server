@@ -1,0 +1,73 @@
+# 운영(Lightsail) 구성: api(NestJS) + caddy(HTTPS 리버스 프록시)
+#
+# 사용법은 deploy/README.md를 보세요. 이 폴더(deploy/)에서 실행합니다.
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# - 외부에는 caddy의 80/443만 열립니다. api의 4000 포트는 호스트에 노출하지 않고
+#   내부 네트워크(backend)에서 caddy만 접근합니다.
+# - 비밀 값은 같은 폴더의 .env(커밋 금지)에서 읽습니다. .env.prod.example을 복사해 만드세요.
+
+name: account-book
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: runner
+    image: account-book-api:latest
+    env_file: .env
+    restart: unless-stopped
+    init: true
+    networks:
+      - backend
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp' # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # 발급받은 인증서 (지우면 재발급)
+      - caddy_config:/config
+    networks:
+      - backend
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  # 마이그레이션 전용 1회성 컨테이너 (평소에는 뜨지 않습니다).
+  #   docker compose -f docker-compose.prod.yml --profile tools run --rm migrate
+  # prisma CLI가 있는 builder 스테이지 이미지로 `prisma migrate deploy`를 실행합니다.
+  migrate:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: builder
+    image: account-book-migrate:latest
+    env_file: .env
+    command: ['npx', 'prisma', 'migrate', 'deploy']
+    profiles:
+      - tools
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
