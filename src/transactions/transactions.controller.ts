@@ -30,6 +30,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
+import { SearchTransactionsQueryDto } from './dto/search-transactions-query.dto';
+import { SearchTransactionsResponseDto } from './dto/search-transactions-response.dto';
 import { TransactionResponseDto } from './dto/transaction-response.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { VIRTUAL_ID_PREFIX } from '../recurring/recurring.constants';
@@ -83,6 +85,27 @@ export class TransactionsController {
     @Query() query: ListTransactionsQueryDto,
   ): Promise<TransactionResponseDto[]> {
     return this.transactions.list(userId, query);
+  }
+
+  // ':id' 라우트보다 위에 두어 search가 id로 잡히지 않게 합니다.
+  @Get('search')
+  @ApiOperation({
+    summary: '내 거래 내역 검색',
+    description:
+      'from ~ to(양 끝 포함)의 저장된 내역과 반복 규칙의 예정 항목을 목록 조회와 같은 방식으로 합친 뒤, 보낸 조건을 AND로 겹쳐 거릅니다. ' +
+      'items는 page/limit으로 자른 결과이고, totalCount와 summary는 조건에 일치하는 전체 항목 기준입니다. ' +
+      'isUpcoming은 한국 시간(KST) 오늘 기준입니다.',
+  })
+  @ApiOkResponse({ type: SearchTransactionsResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'from/to 누락 또는 형식 오류, from > to, 732일 초과, q 100자 초과, type/kind/sort 값 오류, categoryIds가 UUID가 아니거나 20개 초과, page/limit 범위 밖',
+  })
+  search(
+    @CurrentUser('id') userId: string,
+    @Query() query: SearchTransactionsQueryDto,
+  ): Promise<SearchTransactionsResponseDto> {
+    return this.transactions.search(userId, query);
   }
 
   @Post()

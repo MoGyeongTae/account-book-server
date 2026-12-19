@@ -21,9 +21,18 @@ import {
 import { loadProjectedOccurrences, ProjectedOccurrence } from '../recurring/recurring-projection';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
+import { SearchTransactionsQueryDto } from './dto/search-transactions-query.dto';
+import { SearchTransactionsResponseDto } from './dto/search-transactions-response.dto';
 import { TransactionResponseDto } from './dto/transaction-response.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
-import { MESSAGES } from './transactions.constants';
+import {
+  compareSearchOrder,
+  matchesMemo,
+  resolveSearchRange,
+  storedKindWhere,
+  summarizeSearch,
+} from './transaction-search';
+import { MESSAGES, SEARCH_LIMIT_DEFAULT } from './transactions.constants';
 
 export interface DateRange {
   /** 포함 */
@@ -205,6 +214,59 @@ export class TransactionsService {
       })),
     ];
     return items.sort(compareListOrder).map((item) => item.response);
+  }
+
+  /**
+   * 목록과 같은 방식으로 저장된 내역과 예정 항목을 합친 뒤 조건으로 거르고, 정렬해서 한 페이지를 돌려줍니다.
+   * 예정 항목은 DB에 없어 DB에서 페이지를 나눌 수 없으므로, 기간(최대 732일) 안의 일치 항목을 모두 읽어 메모리에서 자릅니다.
+   * 수정해서 저장한 발생분은 loadProjectedOccurrences가 빼 주므로 같은 회차가 두 번 나오지 않습니다.
+   * 예정 항목은 모두 recurring이라 kind가 single, installment면 계산하지 않습니다.
+   */
+  async search(
+    userId: string,
+    query: SearchTransactionsQueryDto,
+  ): Promise<SearchTransactionsResponseDto> {
+    const { from, to, q, type, kind, categoryIds, sort = 'date_desc' } = query;
+    const { page = 1, limit = SEARCH_LIMIT_DEFAULT } = query;
+    const { start, end } = resolveSearchRange(from, to);
+
+    const [rows, projected] = await Promise.all([
+      this.prisma.transaction.findMany({
+        where: {
+          userId,
+          date: { gte: start, lte: end },
+          type,
+          categoryId: categoryIds && { in: categoryIds },
+          ...storedKindWhere(kind),
+        },
+        include: TRANSACTION_INCLUDE,
+      }),
+      kind === 'single' || kind === 'installment'
+        ? []
+        : loadProjectedOccurrences(this.prisma, userId, { from, to, today: todayInSeoul() }),
+    ]);
+
+    const virtual = projected.filter(
+      (item) =>
+        (type === undefined || item.type === type) &&
+        (categoryIds === undefined || categoryIds.includes(item.categoryId)),
+    );
+    const matched = [
+      ...rows.map(toTransactionResponse),
+      ...virtual.map(toVirtualTransactionResponse),
+    ]
+      .filter((item) => matchesMemo(item.memo, q))
+      .sort(compareSearchOrder(sort));
+
+    const offset = (page - 1) * limit;
+    return {
+      items: matched.slice(offset, offset + limit),
+      page,
+      limit,
+      totalCount: matched.length,
+      hasMore: offset + limit < matched.length,
+      summary: summarizeSearch(matched),
+    };
   }
 
   async create(userId: string, dto: CreateTransactionDto): Promise<TransactionResponseDto> {

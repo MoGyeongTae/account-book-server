@@ -27,7 +27,7 @@ src/
 │   ├── decorators/      # @CurrentUser()
 │   └── strategies/      # passport-jwt 전략
 ├── categories/          # 사용자별 카테고리 CRUD(/api/categories), 기본 카테고리·색상 프리셋 상수
-├── transactions/        # /api/transactions: 거래 내역 CRUD
+├── transactions/        # /api/transactions: 거래 내역 CRUD, 검색(/search)
 ├── summary/             # GET /api/summary/monthly: 월별 요약, GET /api/summary/trend: 월별 추이
 ├── budgets/             # /api/budgets: 월 예산 (이월), 예산 시작일 설정
 ├── recurring/           # /api/recurring: 반복 수입/지출 규칙, 예정 항목 계산(recurring-projection.ts)
@@ -146,7 +146,7 @@ npm test            # 단위 테스트. DB 없이 돕니다
 npm run test:e2e    # e2e 테스트. 실제 DB에 연결합니다
 ```
 
-e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·예산·예산 시작일·반복 규칙·할부 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역, 예산, 반복 규칙, 할부는 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
+e2e 테스트는 `.env`의 `DATABASE_URL`/`DIRECT_URL`(셸 환경 변수가 있으면 그 값이 우선)로 실제 DB에 연결합니다. **실데이터를 건드리지 않도록 개발/테스트용 Supabase 프로젝트나 별도 DB URL로 실행하세요.** 인증·거래 내역·검색·예산·예산 시작일·반복 규칙·할부 e2e는 `e2e-<무작위>@example.com` 사용자를 만들고, 끝나면 지웁니다(거래 내역, 예산, 반복 규칙, 할부는 사용자와 함께 지워집니다). 예산 e2e는 그 DB에 `e2e_migrate_<무작위>` 스키마를 잠시 만들어 `prisma migrate deploy`를 빈 상태부터 적용하고, `prisma migrate diff`로 `schema.prisma`와 차이가 없는지 확인한 뒤 스키마를 지웁니다(`DIRECT_URL`, 없으면 `DATABASE_URL` 사용). 실행 전에 그 DB에 마이그레이션이 적용되어 있어야 합니다(`npm run prisma:deploy`).
 
 ```bash
 # 예: 테스트용 DB를 셸 환경 변수로 지정해서 실행
@@ -304,15 +304,16 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 
 모든 API에 `Authorization: Bearer <accessToken>`이 필요하고(없으면 401), 로그인한 사용자 본인의 데이터만 다룹니다.
 
-| 메서드 | 경로                                 | 성공                | 실패                                                  |
-| ------ | ------------------------------------ | ------------------- | ----------------------------------------------------- |
-| GET    | `/api/transactions?month=YYYY-MM`    | 200 `Transaction[]` | 400 형식 오류                                         |
-| GET    | `/api/transactions?from=...&to=...`  | 200 `Transaction[]` | 400 형식 오류, from > to, 1년 초과, month와 동시 사용 |
-| POST   | `/api/transactions`                  | 201 `Transaction`   | 400 형식 오류, 내 카테고리가 아님, 유형 불일치        |
-| PATCH  | `/api/transactions/:id`              | 200 `Transaction`   | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역     |
-| DELETE | `/api/transactions/:id`              | 204                 | 400 id가 UUID가 아님, 404 없거나 남의 내역            |
-| GET    | `/api/summary/monthly?month=YYYY-MM` | 200 예산 월 요약    | 400 형식 오류                                         |
-| GET    | `/api/summary/trend?month=YYYY-MM`   | 200 월별 추이       | 400 형식 오류, months가 2 ~ 12 정수가 아님            |
+| 메서드 | 경로                                       | 성공                | 실패                                                                |
+| ------ | ------------------------------------------ | ------------------- | ------------------------------------------------------------------- |
+| GET    | `/api/transactions?month=YYYY-MM`          | 200 `Transaction[]` | 400 형식 오류                                                       |
+| GET    | `/api/transactions?from=...&to=...`        | 200 `Transaction[]` | 400 형식 오류, from > to, 1년 초과, month와 동시 사용               |
+| GET    | `/api/transactions/search?from=...&to=...` | 200 `SearchResult`  | 400 형식 오류, from > to, 732일 초과 ([검색](#거래-내역-검색) 참고) |
+| POST   | `/api/transactions`                        | 201 `Transaction`   | 400 형식 오류, 내 카테고리가 아님, 유형 불일치                      |
+| PATCH  | `/api/transactions/:id`                    | 200 `Transaction`   | 400 (id가 UUID가 아님 포함), 404 없거나 남의 내역                   |
+| DELETE | `/api/transactions/:id`                    | 204                 | 400 id가 UUID가 아님, 404 없거나 남의 내역                          |
+| GET    | `/api/summary/monthly?month=YYYY-MM`       | 200 예산 월 요약    | 400 형식 오류                                                       |
+| GET    | `/api/summary/trend?month=YYYY-MM`         | 200 월별 추이       | 400 형식 오류, months가 2 ~ 12 정수가 아님                          |
 
 `Transaction`은 프론트 타입과 같은 모양에 반복 규칙 필드 네 개([반복 수입/지출](#반복-수입지출) 참고)와 할부 필드 다섯 개([무이자 할부](#무이자-할부) 참고)가 붙습니다. 직접 만든 내역은 항상 아래처럼 `isRecurring: false`, `null`, `null`, `false`, 할부 필드는 `null` 네 개와 `isPrepaid: false`입니다.
 
@@ -399,6 +400,36 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 - `byCategory`: `{ type, categoryId, categoryName, categoryColor, total }`. income 먼저, 같은 type 안에서는 합계 내림차순, 같으면 카테고리 순서(`sortOrder`).
 - `byDate`: 날짜 오름차순. 시작일이 1이 아니면 두 달에 걸칩니다(예: 시작일 25의 2026-12는 `2026-11-25` ~ `2026-12-24`).
 - `cycleStartDay`, `period`: 집계에 쓴 예산 시작일과 기간(양 끝 포함).
+
+### 거래 내역 검색
+
+`GET /api/transactions/search`는 기간 안의 저장된 내역과 반복 규칙의 예정 항목을 목록(`GET /api/transactions`)과 같은 방식으로 합친 뒤, 보낸 조건을 **AND**로 겹쳐 거르고 페이지로 나눠 돌려줍니다.
+
+| 쿼리          | 값                                                   | 기본        | 설명                                                                                                          |
+| ------------- | ---------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `from`, `to`  | `YYYY-MM-DD`                                         | (필수)      | 양 끝 포함. `from <= to`, 양 끝을 포함해 최대 732일                                                           |
+| `q`           | 최대 100자                                           |             | 메모 부분 일치(대소문자 무시). 앞뒤 공백을 지우고 비어 있으면 조건 없음. `%`, `_`, `\`도 글자 그대로 찾습니다 |
+| `type`        | `expense`\|`income`                                  |             | 거래 유형                                                                                                     |
+| `kind`        | `single`\|`recurring`\|`installment`                 |             | 아래 참고                                                                                                     |
+| `categoryIds` | UUID 최대 20개                                       |             | 쉼표로 구분(`a,b`)하거나 파라미터를 반복합니다. 하나라도 같으면 일치                                          |
+| `sort`        | `date_desc`\|`date_asc`\|`amount_desc`\|`amount_asc` | `date_desc` | 값이 같으면 `amount_*`는 날짜, 그다음 `id`를 같은 방향으로 비교합니다                                         |
+| `page`        | 1 이상 정수                                          | `1`         |                                                                                                               |
+| `limit`       | 1 ~ 100 정수                                         | `50`        |                                                                                                               |
+
+```json
+{
+  "items": [],
+  "page": 1,
+  "limit": 50,
+  "totalCount": 0,
+  "hasMore": false,
+  "summary": { "expense": 0, "income": 0, "balance": 0, "expenseCount": 0, "incomeCount": 0 }
+}
+```
+
+- `items`는 목록과 같은 `Transaction`입니다. `totalCount`와 `summary`는 현재 페이지가 아니라 **조건에 일치하는 전체 항목** 기준입니다. 마지막 페이지를 넘으면 `items`만 빈 배열입니다.
+- `kind`: `recurring`은 정기 내역(`isRecurring: true`)으로, 반복 규칙에서 계산한 항목(id가 `recurring:`으로 시작, 지난 날 포함)과 **수정해서 저장한 발생분**(id는 UUID)을 함께 줍니다. 수정한 회차는 저장된 내역으로 한 번만 나옵니다. `installment`는 할부 회차, `single`은 둘 다 아닌 일반 내역입니다(규칙을 지워 `isRecurring: false`가 된 발생분 포함). 모든 항목은 셋 중 정확히 하나에 들어가므로, 셋을 합치면 `kind`를 보내지 않은 결과와 같습니다.
+- 다른 사람의 카테고리나 없는 id를 `categoryIds`로 보내면 오류 없이 일치하는 항목이 없는 것으로 처리합니다.
 
 ### 월별 추이
 
