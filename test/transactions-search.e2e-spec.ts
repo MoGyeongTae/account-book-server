@@ -130,6 +130,21 @@ describe('거래 내역 검색 (e2e)', () => {
       .set(auth(tokenA))
       .send({ amount: 6_000 })
       .expect(200);
+    // 저장한 발생분은 규칙을 지우면 일반 내역(isRecurring: false)이 됩니다.
+    const removed = await post(tokenA, '/api/recurring', {
+      ...rule,
+      type: 'expense',
+      category: 'MEDICAL',
+      amount: 400,
+      memo: '규칙 삭제됨',
+      dayOfMonth: 15,
+    });
+    await http()
+      .put(`/api/recurring/${removed.id}/occurrences/2026-01`)
+      .set(auth(tokenA))
+      .send({ amount: 500 })
+      .expect(200);
+    await http().delete(`/api/recurring/${removed.id}`).set(auth(tokenA)).expect(204);
     const salary = await post(tokenA, '/api/recurring', {
       ...rule,
       type: 'income',
@@ -177,10 +192,10 @@ describe('거래 내역 검색 (e2e)', () => {
     it('조건이 없으면 같은 기간 목록과 같은 항목(모든 필드)을 준다', async () => {
       const rows = await list();
       const body = await search({ limit: '100' });
-      // 일반 11 + 저장된 발생분 1 + 예정(구독 2, 월급 2) + 할부 3
-      expect(rows).toHaveLength(19);
+      // 일반 11 + 규칙이 지워진 발생분 1 + 수정한 발생분 1 + 예정(구독 2, 월급 2) + 할부 3
+      expect(rows).toHaveLength(20);
       expect(byId(body.items)).toEqual(byId(rows));
-      expect(body).toMatchObject({ page: 1, limit: 100, totalCount: 19, hasMore: false });
+      expect(body).toMatchObject({ page: 1, limit: 100, totalCount: 20, hasMore: false });
       expect(body.summary).toEqual(summaryOf(rows));
     });
 
@@ -249,7 +264,7 @@ describe('거래 내역 검색 (e2e)', () => {
 
     it('공백만 보내면 조건이 없고, 메모가 빈 내역은 검색어에 걸리지 않는다', async () => {
       const blank = await search({ q: '   ' });
-      expect(blank.totalCount).toBe(19);
+      expect(blank.totalCount).toBe(20);
       expect(blank.items.some((item) => item.memo === '')).toBe(true);
       expect((await search({ q: '없는 메모' })).summary).toEqual(summaryOf([]));
     });
@@ -265,31 +280,56 @@ describe('거래 내역 검색 (e2e)', () => {
       }
     });
 
-    it('single은 할부도 예정 항목도 아닌 저장된 내역(수정해서 저장한 발생분 포함)이다', async () => {
+    it('single은 정기도 할부도 아닌 내역(규칙이 지워진 발생분 포함)이다', async () => {
       const body = await search({ kind: 'single' });
       expect(body.totalCount).toBe(12);
-      expect(body.items.every((item) => item.installmentPlanId === null)).toBe(true);
-      expect(body.items.some((item) => item.id.startsWith('recurring:'))).toBe(false);
-      expect(body.items.filter((item) => item.isRecurring)).toEqual([
-        expect.objectContaining({ recurringRuleId: ruleId, recurringMonth: '2026-02' }),
-      ]);
+      expect(body.items.every((item) => !item.isRecurring && item.installmentPlanId === null)).toBe(
+        true,
+      );
+      expect(body.items.map((item) => item.memo)).toContain('규칙 삭제됨');
+      expect(body.summary).toEqual(summaryOf(body.items));
     });
 
-    it('recurring은 기간에 투영된 정기 항목이고 저장·건너뛴 달은 없다', async () => {
+    it('recurring은 예정 항목과 수정해서 저장한 발생분을 함께 주고 같은 회차는 한 번만 준다', async () => {
       const body = await search({ kind: 'recurring', sort: 'date_asc' });
-      expect(body.items.map((item) => [item.date, item.memo])).toEqual([
-        ['2026-01-10', 'Starbucks_구독 50%'],
-        ['2026-01-31', '월급'],
-        ['2026-03-10', 'Starbucks_구독 50%'],
-        ['2026-03-31', '월급'],
+      expect(body.items.map((item) => [item.date, item.memo, item.amount])).toEqual([
+        ['2026-01-10', 'Starbucks_구독 50%', 5_000],
+        ['2026-01-31', '월급', 3_000_000],
+        ['2026-02-10', 'Starbucks_구독 50%', 6_000],
+        ['2026-03-10', 'Starbucks_구독 50%', 5_000],
+        ['2026-03-31', '월급', 3_000_000],
       ]);
+      expect(body.items.every((item) => item.isRecurring)).toBe(true);
+      const occurrences = body.items.map(
+        (item) => `${item.recurringRuleId}:${item.recurringMonth}`,
+      );
+      expect(new Set(occurrences).size).toBe(5);
       expect(body.items[0]).toMatchObject({
         id: `recurring:${ruleId}:2026-01`,
-        isRecurring: true,
         isUpcoming: false,
         installmentPlanId: null,
         category: { name: '구독' },
       });
+      expect(body.items[2]).toMatchObject({ recurringRuleId: ruleId, recurringMonth: '2026-02' });
+      expect(body.items[2].id).not.toContain('recurring:');
+      expect(body.totalCount).toBe(5);
+      expect(body.summary).toEqual({
+        expense: 16_000,
+        income: 6_000_000,
+        balance: 5_984_000,
+        expenseCount: 3,
+        incomeCount: 2,
+      });
+    });
+
+    it('recurring의 페이지를 나눠도 totalCount와 summary는 전체 기준이다', async () => {
+      const all = await search({ kind: 'recurring' });
+      const first = await search({ kind: 'recurring', limit: '3' });
+      const second = await search({ kind: 'recurring', limit: '3', page: '2' });
+      expect([...first.items, ...second.items]).toEqual(all.items);
+      for (const body of [first, second]) {
+        expect(body).toMatchObject({ totalCount: 5, summary: all.summary });
+      }
     });
 
     it('installment은 기간 안의 할부 회차다', async () => {
@@ -303,9 +343,21 @@ describe('거래 내역 검색 (e2e)', () => {
       expect(body.summary).toMatchObject({ expense: 225_000, expenseCount: 3 });
     });
 
-    it('세 kind를 합치면 전체와 같고 겹치지 않는다', async () => {
-      const parts = await Promise.all(SEARCH_KINDS.map((kind) => search({ kind })));
-      expect(byId(parts.flatMap((part) => part.items))).toEqual(byId(await list()));
+    it.each<[string, Query]>([
+      ['조건 없음', {}],
+      ['q', { q: 'starbucks' }],
+      ['type', { type: 'income' }],
+      ['수정한 회차만 걸리는 기간', { from: '2026-02-01', to: '2026-02-28' }],
+      ['수정한 회차 날짜를 뺀 기간', { from: '2026-02-11', to: '2026-03-09' }],
+    ])('세 kind는 겹치지 않고 합치면 미지정 결과와 같다: %s', async (_name, query) => {
+      const all = await search(query);
+      const parts = await Promise.all(SEARCH_KINDS.map((kind) => search({ ...query, kind })));
+      const items = parts.flatMap((part) => part.items);
+      expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+      expect(byId(items)).toEqual(byId(all.items));
+      expect(parts.reduce((total, part) => total + part.totalCount, 0)).toBe(all.totalCount);
+      expect(all.summary).toEqual(summaryOf(items));
+      for (const part of parts) expect(part.summary).toEqual(summaryOf(part.items));
     });
   });
 
@@ -334,10 +386,10 @@ describe('거래 내역 검색 (e2e)', () => {
         categoryIds: categoryIdOf(tokenA, 'SUBSCRIPTION'),
       });
       expect(body.summary).toEqual({
-        expense: 10_000,
+        expense: 16_000,
         income: 0,
-        balance: -10_000,
-        expenseCount: 2,
+        balance: -16_000,
+        expenseCount: 3,
         incomeCount: 0,
       });
     });
@@ -356,12 +408,12 @@ describe('거래 내역 검색 (e2e)', () => {
             compare(a.id, b.id)),
       );
 
-      for (const limit of [1, 4, 19]) {
+      for (const limit of [1, 4, 20]) {
         const items: TransactionResponseDto[] = [];
         const pages = Math.ceil(expected.length / limit);
         for (let page = 1; page <= pages; page += 1) {
           const body = await search({ sort, page: String(page), limit: String(limit) });
-          expect(body).toMatchObject({ page, limit, totalCount: 19, hasMore: page < pages });
+          expect(body).toMatchObject({ page, limit, totalCount: 20, hasMore: page < pages });
           expect(body.summary).toEqual(summaryOf(expected));
           items.push(...body.items);
         }
@@ -377,8 +429,8 @@ describe('거래 내역 검색 (e2e)', () => {
 
     it('마지막 페이지를 넘으면 items만 비고 전체 기준 값은 그대로다', async () => {
       const body = await search({ page: '99' });
-      expect(body).toMatchObject({ items: [], page: 99, totalCount: 19, hasMore: false });
-      expect(body.summary.expenseCount).toBe(16);
+      expect(body).toMatchObject({ items: [], page: 99, totalCount: 20, hasMore: false });
+      expect(body.summary.expenseCount).toBe(17);
     });
   });
 

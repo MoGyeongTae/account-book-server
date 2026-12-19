@@ -322,6 +322,77 @@ describe('TransactionsService', () => {
     });
   });
 
+  describe('search의 kind', () => {
+    const RULE_ID = '33333333-3333-4333-8333-333333333333';
+    const RANGE = { from: '2026-11-01', to: '2026-12-31' };
+    const stored = [
+      makeRow({ id: 'single', amount: 1 }),
+      makeRow({ id: 'edited', amount: 20, recurringRuleId: RULE_ID, recurringMonth: '2026-12' }),
+      makeRow({
+        id: 'installment',
+        amount: 300,
+        installmentPlanId: 'plan',
+        installmentIndex: 1,
+        installmentPlan: { totalMonths: 3 },
+      }),
+    ];
+    const VIRTUAL_ID = `recurring:${RULE_ID}:2026-11`;
+
+    type NullFilter = null | { not: null } | undefined;
+    const matches = (value: string | null, filter: NullFilter) =>
+      filter === undefined || (filter === null ? value === null : value !== null);
+
+    beforeEach(() => {
+      recurringRule.findMany.mockResolvedValue([
+        {
+          id: RULE_ID,
+          type: 'expense',
+          ...withCategory('FOOD'),
+          amount: 4000,
+          memo: '정기',
+          dayOfMonth: 10,
+          startMonth: '2026-11',
+          endMonth: null,
+          isActive: true,
+          createdAt: new Date(),
+        },
+      ]);
+      // 검색 조회와, 예정 항목 계산이 저장된 발생분을 찾는 조회(recurringMonth 조건)를 흉내 냅니다.
+      transaction.findMany.mockImplementation(({ where }: { where: Record<string, NullFilter> }) =>
+        Promise.resolve(
+          'recurringMonth' in where
+            ? stored.filter((row) => row.recurringRuleId !== null)
+            : stored.filter(
+                (row) =>
+                  matches(row.installmentPlanId, where.installmentPlanId) &&
+                  matches(row.recurringRuleId, where.recurringRuleId),
+              ),
+        ),
+      );
+      (recurringSkip as unknown as { findMany: jest.Mock }).findMany = jest
+        .fn()
+        .mockResolvedValue([]);
+    });
+
+    it.each([
+      ['single', ['single'], 1],
+      ['recurring', ['edited', VIRTUAL_ID], 4020],
+      ['installment', ['installment'], 300],
+      [undefined, ['edited', 'installment', 'single', VIRTUAL_ID], 4321],
+    ] as const)('%s: 항목, totalCount, summary', async (kind, expected, expense) => {
+      const body = await service.search(USER_ID, { ...RANGE, kind });
+      expect(body.items.map((item) => item.id).sort()).toEqual([...expected].sort());
+      expect(body.totalCount).toBe(expected.length);
+      expect(body.summary).toEqual({
+        expense,
+        income: 0,
+        balance: -expense,
+        expenseCount: expected.length,
+        incomeCount: 0,
+      });
+    });
+  });
+
   describe('toTransactionResponse', () => {
     it('규칙이 지워져 recurringRuleId가 null이면 일반 내역으로 보인다', async () => {
       transaction.findMany.mockResolvedValue([makeRow({ recurringMonth: '2026-12' })]);

@@ -4,6 +4,7 @@ import {
   compareSearchOrder,
   matchesMemo,
   resolveSearchRange,
+  storedKindWhere,
   summarizeSearch,
 } from './transaction-search';
 import { MESSAGES } from './transactions.constants';
@@ -44,6 +45,18 @@ describe('matchesMemo', () => {
     expect(matchesMemo(`a${char}b`, char)).toBe(true);
     expect(matchesMemo('axb', char)).toBe(false);
     expect(matchesMemo('axb', `a${char}b`)).toBe(false);
+  });
+});
+
+describe('storedKindWhere', () => {
+  it('정기는 수정해서 저장한 발생분, 일반은 정기도 할부도 아닌 내역이다', () => {
+    expect(storedKindWhere('recurring')).toEqual({
+      installmentPlanId: null,
+      recurringRuleId: { not: null },
+    });
+    expect(storedKindWhere('single')).toEqual({ installmentPlanId: null, recurringRuleId: null });
+    expect(storedKindWhere('installment')).toEqual({ installmentPlanId: { not: null } });
+    expect(storedKindWhere(undefined)).toEqual({});
   });
 });
 

@@ -1,8 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { parseDateOnly } from '../common/date-only';
 import { SearchSummaryDto } from './dto/search-transactions-response.dto';
 import { TransactionResponseDto } from './dto/transaction-response.dto';
-import { MESSAGES, SEARCH_RANGE_MAX_DAYS, SearchSort } from './transactions.constants';
+import { MESSAGES, SEARCH_RANGE_MAX_DAYS, SearchKind, SearchSort } from './transactions.constants';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -21,6 +22,25 @@ export function resolveSearchRange(from: string, to: string): { start: Date; end
     throw new BadRequestException(MESSAGES.searchRangeTooLong);
   }
   return { start, end };
+}
+
+/**
+ * 저장된 내역 조회에 더할 kind 조건. 세 조건은 서로 겹치지 않고 합치면 저장된 내역 전체입니다.
+ * - installment: 할부 회차
+ * - recurring: 수정해서 저장한 정기 발생분(isRecurring: true). 예정 항목은 따로 더합니다.
+ * - single: 나머지. 규칙이 지워져 isRecurring: false가 된 발생분도 여기에 들어갑니다.
+ */
+export function storedKindWhere(kind: SearchKind | undefined): Prisma.TransactionWhereInput {
+  switch (kind) {
+    case 'installment':
+      return { installmentPlanId: { not: null } };
+    case 'recurring':
+      return { installmentPlanId: null, recurringRuleId: { not: null } };
+    case 'single':
+      return { installmentPlanId: null, recurringRuleId: null };
+    default:
+      return {};
+  }
 }
 
 /**

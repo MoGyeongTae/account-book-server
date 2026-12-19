@@ -428,7 +428,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 ```
 
 - `items`는 목록과 같은 `Transaction`입니다. `totalCount`와 `summary`는 현재 페이지가 아니라 **조건에 일치하는 전체 항목** 기준입니다. 마지막 페이지를 넘으면 `items`만 빈 배열입니다.
-- `kind`: `recurring`은 반복 규칙에서 계산한 항목(id가 `recurring:`으로 시작, 지난 날 포함), `installment`는 할부 회차, `single`은 나머지 저장된 내역입니다. 모든 항목은 셋 중 정확히 하나에 들어갑니다. 반복 발생분을 **수정해서 저장한 내역**(`isRecurring: true`, id는 UUID)은 `single`입니다.
+- `kind`: `recurring`은 정기 내역(`isRecurring: true`)으로, 반복 규칙에서 계산한 항목(id가 `recurring:`으로 시작, 지난 날 포함)과 **수정해서 저장한 발생분**(id는 UUID)을 함께 줍니다. 수정한 회차는 저장된 내역으로 한 번만 나옵니다. `installment`는 할부 회차, `single`은 둘 다 아닌 일반 내역입니다(규칙을 지워 `isRecurring: false`가 된 발생분 포함). 모든 항목은 셋 중 정확히 하나에 들어가므로, 셋을 합치면 `kind`를 보내지 않은 결과와 같습니다.
 - 다른 사람의 카테고리나 없는 id를 `categoryIds`로 보내면 오류 없이 일치하는 항목이 없는 것으로 처리합니다.
 
 ### 월별 추이

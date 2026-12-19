@@ -29,6 +29,7 @@ import {
   compareSearchOrder,
   matchesMemo,
   resolveSearchRange,
+  storedKindWhere,
   summarizeSearch,
 } from './transaction-search';
 import { MESSAGES, SEARCH_LIMIT_DEFAULT } from './transactions.constants';
@@ -218,7 +219,8 @@ export class TransactionsService {
   /**
    * 목록과 같은 방식으로 저장된 내역과 예정 항목을 합친 뒤 조건으로 거르고, 정렬해서 한 페이지를 돌려줍니다.
    * 예정 항목은 DB에 없어 DB에서 페이지를 나눌 수 없으므로, 기간(최대 732일) 안의 일치 항목을 모두 읽어 메모리에서 자릅니다.
-   * kind로 한쪽만 필요하면 다른 쪽은 읽지 않습니다.
+   * 수정해서 저장한 발생분은 loadProjectedOccurrences가 빼 주므로 같은 회차가 두 번 나오지 않습니다.
+   * 예정 항목은 모두 recurring이라 kind가 single, installment면 계산하지 않습니다.
    */
   async search(
     userId: string,
@@ -229,19 +231,16 @@ export class TransactionsService {
     const { start, end } = resolveSearchRange(from, to);
 
     const [rows, projected] = await Promise.all([
-      kind === 'recurring'
-        ? []
-        : this.prisma.transaction.findMany({
-            where: {
-              userId,
-              date: { gte: start, lte: end },
-              type,
-              categoryId: categoryIds && { in: categoryIds },
-              installmentPlanId:
-                kind === 'single' ? null : kind === 'installment' ? { not: null } : undefined,
-            },
-            include: TRANSACTION_INCLUDE,
-          }),
+      this.prisma.transaction.findMany({
+        where: {
+          userId,
+          date: { gte: start, lte: end },
+          type,
+          categoryId: categoryIds && { in: categoryIds },
+          ...storedKindWhere(kind),
+        },
+        include: TRANSACTION_INCLUDE,
+      }),
       kind === 'single' || kind === 'installment'
         ? []
         : loadProjectedOccurrences(this.prisma, userId, { from, to, today: todayInSeoul() }),

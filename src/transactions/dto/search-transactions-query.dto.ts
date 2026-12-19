@@ -75,8 +75,9 @@ export class SearchTransactionsQueryDto {
     required: false,
     enum: SEARCH_KINDS,
     description:
-      'single: 저장된 내역 중 할부 회차가 아닌 것(수정해서 저장한 반복 발생분 포함), ' +
-      'recurring: 반복 규칙에서 계산한 항목(id "recurring:..."), installment: 할부 회차',
+      'single: 정기도 할부도 아닌 일반 내역, ' +
+      'recurring: 정기 내역(isRecurring: true). 반복 규칙에서 계산한 항목(id "recurring:...")과 수정해서 저장한 발생분(id UUID)을 함께 줍니다, ' +
+      'installment: 할부 회차. 모든 항목은 셋 중 정확히 하나에 들어갑니다',
   })
   @IsOptional()
   @IsIn(SEARCH_KINDS, { message: MESSAGES.searchKind })
